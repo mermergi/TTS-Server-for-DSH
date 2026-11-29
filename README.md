@@ -23,7 +23,7 @@
 1. 把 `ttsrv-engine/` 放入 DSH 插件目录（或在插件管理中安装），重启 DSH。
 2. DSH 设置里开启语音朗读（实验性）功能，再次重启。
 3. 打开侧边栏「TTS 引擎」面板 → 导入引擎 → 选 `engines/` 下的文件。
-4. 在引擎变量里填自己的凭证（见下）。**本仓库不包含任何登录凭证 / API key。**
+4. 在引擎变量里填自己的凭证（见下）。
 
 ## 引擎
 
@@ -31,8 +31,6 @@
 |---|---|---|
 | `engines/豆包VoiceGenie-官方链路.js` | 豆包 VoiceGenie 官方链路 | `cookie`：登录 doubao.com 后复制的完整 Cookie |
 | `engines/CosyVoice-v3.5-Flash.js` | 阿里云百炼 CosyVoice v3.5 Flash | API-KEY（`sk-` 开头）；该模型无系统音色，需在百炼做「声音复刻 / 声音设计」得到 voice_id |
-
-> 说明：TTS Server 的 **JSON 导出包会把当时的 `userVars`（含登录 cookie）一并导出**，本仓库一律只收录裸 `.js` 脚本——cookie 在运行时才从变量读取，文件内无任何凭证。
 
 ## 文档
 
