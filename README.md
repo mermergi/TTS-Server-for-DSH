@@ -1,5 +1,7 @@
 # TTS-Server-for-DSH
 
+**Import TTS Server (Android TTS app) engine plugins into DeepSeek Harness (DSH) and use them as the read-aloud / text-to-speech synthesis backend.**
+
 把 TTS Server（安卓 TTS 应用）生态的引擎插件导入 DSH，作为语音朗读的合成后端。
 
 ## 适配范围
