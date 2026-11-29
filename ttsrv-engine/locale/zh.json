@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "TTS 引擎接入",
+    "description": "通过 ttsrv_engine Agent 工具按需导入 TTS Server 格式的语音引擎插件（JSON 导出包或裸 .js 脚本），让朗读改用活动引擎发声，不走 DeepSeek 云端合成付费链路。引擎切换、变量（cookie/apikey 等）管理、试听都用同一个工具完成。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

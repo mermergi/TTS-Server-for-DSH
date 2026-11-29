@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "TTS Server engine",
+    "description": "Imports TTS Server engine plugin files on demand (JSON export bundles or raw .js scripts) through the ttsrv_engine agent tool, and speaks read-aloud through the active engine instead of DeepSeek cloud synthesis. Manage engines, their variables (cookie/apikey/…), and audition them with the same tool.",
+    "detail": "docs/DETAIL.md"
+  }
+}

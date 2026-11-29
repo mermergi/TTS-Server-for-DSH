@@ -1,0 +1,6 @@
+- insert:
+    - id: ttsrv-engine
+      name: '@local/ttsrv-engine'
+- id: text-to-speech
+  config:
+    defaultProvider: ttsrv-engine
