@@ -329,6 +329,15 @@ export class EngineLibrary {
     if (patch.autoFallback !== undefined) {
       this.manifest.settings.autoFallback = Boolean(patch.autoFallback)
     }
+    if (patch.pieceMode !== undefined) {
+      if (!['punctuation', 'paragraph', 'fixed'].includes(patch.pieceMode)) throw new Error('切片方式只支持 punctuation / paragraph / fixed')
+      this.manifest.settings.pieceMode = patch.pieceMode
+    }
+    if (patch.pieceMax !== undefined) {
+      const pieceMax = Math.round(Number(patch.pieceMax))
+      if (!Number.isFinite(pieceMax) || pieceMax < 40 || pieceMax > 500) throw new Error('切片字数取值 40-500')
+      this.manifest.settings.pieceMax = pieceMax
+    }
     if (patch.readRules !== undefined) {
       // Accept the panel's JSON array or the legacy line format; validate
       // everything up front, store canonical JSON.

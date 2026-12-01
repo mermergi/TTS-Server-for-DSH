@@ -110,15 +110,11 @@ export function toSpeechText(md) {
   return stripInline(stripUnspeakable(md))
 }
 
-/**
- * Split speakable text into synthesis pieces, cutting at sentence ends.
- * @param maxChars stays well under every provider's maxCharacters.
- */
-export function splitSpeech(text, maxChars = 240) {
-  const clean = String(text ?? '').trim()
-  if (clean.length <= maxChars) return clean === '' ? [] : [clean]
+/** Split one piece of text at sentence ends: scan a window backwards for the
+ * last sentence ender, at least 40% into the window, else hard-cut. */
+function cutByPunctuation(text, maxChars) {
   const pieces = []
-  let rest = clean
+  let rest = text
   const enders = /([。！？；!?;.\n])/
   while (rest.length > maxChars) {
     const window = rest.slice(0, maxChars)
@@ -131,7 +127,39 @@ export function splitSpeech(text, maxChars = 240) {
     rest = rest.slice(cut).trim()
   }
   if (rest !== '') pieces.push(rest)
-  return pieces.filter(piece => piece !== '')
+  return pieces
+}
+
+/**
+ * Split speakable text into synthesis pieces.
+ * @param mode 'punctuation' cuts at sentence ends (default); 'paragraph' keeps
+ *   each line whole (long lines fall back to punctuation cutting); 'fixed'
+ *   hard-cuts every maxChars characters ignoring punctuation.
+ * @param maxChars stays well under every provider's maxCharacters.
+ */
+export function splitSpeech(text, maxChars = 160, mode = 'punctuation') {
+  const clean = String(text ?? '').trim()
+  if (clean === '') return []
+  if (clean.length <= maxChars && mode !== 'fixed') return [clean]
+  if (mode === 'paragraph') {
+    const pieces = []
+    for (const line of clean.split(/\n+/)) {
+      const t = line.trim()
+      if (t === '') continue
+      if (t.length <= maxChars) { pieces.push(t); continue }
+      pieces.push(...cutByPunctuation(t, maxChars))
+    }
+    return pieces.filter(piece => piece !== '')
+  }
+  if (mode === 'fixed') {
+    const pieces = []
+    for (let i = 0; i < clean.length; i += maxChars) {
+      const t = clean.slice(i, i + maxChars).trim()
+      if (t !== '') pieces.push(t)
+    }
+    return pieces
+  }
+  return cutByPunctuation(clean, maxChars)
 }
 
 /** Sentence enders for streaming cuts. */

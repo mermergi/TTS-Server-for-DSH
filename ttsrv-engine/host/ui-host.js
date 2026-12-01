@@ -120,7 +120,7 @@ export function registerTtsrvUi(ctx, deps) {
       storeDir: library.storeDir,
       settings: library.settings,
       runtimeStats: runtime.stats?.() ?? null,
-      queue: { autoDepth: auto.items.length, autoJobs: auto.jobs ?? 0, autoLatest: auto.seq, turnLatest: turns.seq },
+      queue: { autoDepth: auto.items.filter(item => !item.delivered).length, autoJobs: auto.jobs ?? 0, autoLatest: auto.seq, turnLatest: turns.seq },
     }
   }
 
@@ -146,6 +146,11 @@ export function registerTtsrvUi(ctx, deps) {
       clearTimeout(timeout)
     }
     const wav = wavWrap(chunks, runtime.facts.sampleRate)
+    // 试听与自动播放共用同一条主机播放链，避免两条链同时出声。
+    if (body.hostPlay === true && auto.playbackMode === 'host') {
+      await auto.queuePlayback('test', Buffer.concat(chunks), runtime.facts.sampleRate)
+      return { voice: picked, text, bytes: wav.length, seconds: Number((chunks.reduce((sum, c) => sum + c.length, 0) / 2 / runtime.facts.sampleRate).toFixed(2)), hostPlayed: true }
+    }
     return {
       voice: picked,
       text,
@@ -159,6 +164,7 @@ export function registerTtsrvUi(ctx, deps) {
   const routes = [
     ['GET', `${BASE}/state`, async () => state()],
     ['GET', `${BASE}/turns`, async (req, url) => {
+      auto.clientSeenAt = Date.now()
       const since = Number(url.searchParams.get('since') || '0') || 0
       debugLog(`[fetch] /turns since=${since} latest=${turns.seq} wait=${url.searchParams.get('wait') === '1' ? '1' : '0'}`)
       // Long-poll: hold the request up to 20s until a newer turn lands, so
@@ -183,8 +189,17 @@ export function registerTtsrvUi(ctx, deps) {
       return { ok: true }
     }],
     ['GET', `${BASE}/auto-read`, async (req, url) => {
+      auto.clientSeenAt = Date.now()
+      // 轻量状态查询（页面同步小喇叭按钮的播放态用）。
+      if (url.searchParams.get('state') === '1') return { playing: auto.playing }
       const since = Number(url.searchParams.get('since') || '0') || 0
-      debugLog(`[fetch] /auto-read since=${since} latest=${auto.seq} wait=${url.searchParams.get('wait') === '1' ? '1' : '0'}`)
+      // Delivery is ack-based: the page confirms pieces it actually played
+      // (audio context running) via &ack=<highest n>. Fetching alone must NOT
+      // mark anything delivered — a suspended context would burn the backlog
+      // silently.
+      const ack = Number(url.searchParams.get('ack') || '0') || 0
+      if (ack > 0) for (const item of auto.items) if (item.n <= ack) item.delivered = true
+      debugLog(`[fetch] /auto-read since=${since} ack=${ack} latest=${auto.seq} wait=${url.searchParams.get('wait') === '1' ? '1' : '0'}`)
       // Long-poll: hold up to 20s until a synthesized reply piece lands.
       if (url.searchParams.get('wait') === '1' && auto.seq <= since) {
         await new Promise(resolve => {
@@ -198,10 +213,20 @@ export function registerTtsrvUi(ctx, deps) {
           auto.waiters.push(done)
         })
       }
-      return { latest: auto.seq, items: auto.items.filter(item => item.n > since) }
+      // A fresh page (since=0) picks up the whole undelivered backlog, so a
+      // reply synthesized while no page was listening is read on the next
+      // connect instead of being lost.
+      const items = since === 0
+        ? auto.items.filter(item => !item.delivered)
+        : auto.items.filter(item => item.n > since)
+      return { latest: auto.seq, items, playing: auto.playing, playback: auto.playbackMode }
+    }],
+    ['POST', `${BASE}/stop`, async () => {
+      auto.stopPlayback()
+      return state()
     }],
     ['POST', `${BASE}/settings`, async (body) => {
-      library.setSettings({ speed: body.speed, gain: body.gain, autoRead: body.autoRead, autoFallback: body.autoFallback, readRules: body.readRules })
+      library.setSettings({ speed: body.speed, gain: body.gain, autoRead: body.autoRead, autoFallback: body.autoFallback, readRules: body.readRules, pieceMode: body.pieceMode, pieceMax: body.pieceMax })
       return state()
     }],
     ['POST', `${BASE}/set-chime`, async (body) => {

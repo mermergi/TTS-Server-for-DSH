@@ -33,6 +33,11 @@ export const Config = z.object({
   idleTimeoutMs: z.number().min(5000).max(120000).default(30000),
   /** Longest text, in UTF-16 code units, one synthesis call accepts. */
   maxCharacters: z.number().min(100).max(10000).default(2000),
+
+  /** Play synthesized audio on the machine running DSH (no page needed);
+   * page playback is the fallback when no platform player exists. */
+  hostPlayback: z.boolean().default(true),
+
   /** Library directory for imported engine files; defaults under DSH home. */
   storeDir: z.string().default(''),
 })
@@ -113,7 +118,15 @@ export function apply(ctx, config) {
       voices: ['default'],
     },
     availability,
-    synthesize: (input, signal) => runtime.synthesize(input, signal),
+    synthesize: (input, signal) => {
+      // 外部调用（对话界面小喇叭的手动朗读、音色示例等）= 有人正在听；
+      // 自动朗读立刻让位，结束后再恢复。自动朗读自己直接走 runtime，不经这里。
+      autoRead.externalSynthBegin()
+      const source = runtime.synthesize(input, signal)
+      return (async function* () {
+        try { yield* source } finally { autoRead.externalSynthEnd() }
+      })()
+    },
   }
 
   const refreshProvider = () => {
@@ -177,6 +190,7 @@ export function apply(ctx, config) {
     return async () => {
       clearInterval(watcher)
       try { await registration?.() } catch { }
+      autoRead.dispose()
       await runtime.stop()
     }
   }, 'ttsrv-engine: provider')

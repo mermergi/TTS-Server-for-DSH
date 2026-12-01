@@ -45,9 +45,14 @@ export function parseReadRules(raw) {
 /** Global reading preferences with defaults; 1.00 means original for both
  * speed and gain. The brief-lived skipRegex (delete whole lines) migrates to
  * replacement rules: each pattern becomes a regex rule with an empty
- * replacement. */
+ * replacement. pieceMode/pieceMax control how text is cut into synthesis
+ * pieces (see lib/speech-text.js splitSpeech). */
 export function readSettings(manifest) {
-  const base = { speed: 1, gain: 1, autoRead: true, autoFallback: true, readRules: '[]', ...(manifest.settings ?? {}) }
+  const base = {
+    speed: 1, gain: 1, autoRead: true, autoFallback: true, readRules: '[]',
+    pieceMode: 'punctuation', pieceMax: 160,
+    ...(manifest.settings ?? {}),
+  }
   if ((base.readRules === '' || base.readRules === '[]') && manifest.settings?.skipRegex) {
     base.readRules = JSON.stringify(String(manifest.settings.skipRegex)
       .split('\n').map(line => line.trim()).filter(Boolean)

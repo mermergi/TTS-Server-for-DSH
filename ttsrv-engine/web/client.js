@@ -28,6 +28,14 @@ window.__ModuleLoader__.load({
         return chimeCtx
       } catch { return null }
     }
+    // 浏览器在用户手势前禁止出声；任何一次点击/按键都会永久解锁本页音频。
+    const unlockAudio = () => {
+      const actx = audioCtx()
+      if (!actx) return
+      void actx.resume().then(() => drainPending(actx)).catch(() => { })
+    }
+    document.addEventListener('pointerdown', unlockAudio, { passive: true })
+    document.addEventListener('keydown', unlockAudio, { passive: true })
     function playTone(actx) {
       try {
         const t0 = actx.currentTime
@@ -194,6 +202,84 @@ window.__ModuleLoader__.load({
     }
 
     /** Module-level auto-read watcher: long-polls the host queue from page load. */
+    /** Delivery is ack-based: pieces are staged here and only counted as
+     * played (acked to the host) once they are scheduled on a RUNNING audio
+     * context — a suspended context must not burn the backlog. */
+    let ackN = 0
+    const pendingPlay = []
+    const playedN = new Set()
+    const drainPending = (actx) => {
+      if (!actx || actx.state !== 'running') return
+      let scheduled = 0
+      for (const item of pendingPlay) {
+        if (playedN.has(item.n)) continue
+        playedN.add(item.n)
+        playChain = playChain.then(() => decodeAndPlay(item.wav, actx)).catch(() => { })
+        ackN = Math.max(ackN, item.n)
+        scheduled++
+      }
+      if (scheduled > 0) localPlayingUntil = Date.now() + 700 * scheduled
+      syncSpeaker(speakerPlaying())
+    }
+    let autoPlayback = 'client'
+    /** 自动播放时同步对话界面的小喇叭按钮：当前消息的喇叭显示播放态，
+     * 点击它停止自动朗读；自动播放结束后恢复原状。 */
+    if (!document.getElementById('ttsrv-speaker-style')) {
+      const style = document.createElement('style')
+      style.id = 'ttsrv-speaker-style'
+      style.textContent = 'button[data-read-aloud].ttsrv-playing{color:var(--dsw-alias-state-business-primary,#4d6bfe)}'
+        + '.ttsrv-wave{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;gap:1.5px}'
+        + '.ttsrv-wave i{background:currentColor;border-radius:1px;width:1.5px;animation:.9s ease-in-out infinite ttsrv-wave}'
+        + '.ttsrv-wave i:nth-child(1),.ttsrv-wave i:nth-child(5){height:5px}.ttsrv-wave i:nth-child(2),.ttsrv-wave i:nth-child(4){height:9px}.ttsrv-wave i:nth-child(3){height:14px}'
+        + '.ttsrv-wave i:nth-child(2){animation-delay:-.72s}.ttsrv-wave i:nth-child(3){animation-delay:-.54s}.ttsrv-wave i:nth-child(4){animation-delay:-.36s}.ttsrv-wave i:nth-child(5){animation-delay:-.18s}'
+        + '@keyframes ttsrv-wave{0%,to{transform:scaleY(1)}50%{transform:scaleY(.4)}}'
+        + '@media (prefers-reduced-motion:reduce){.ttsrv-wave i{animation:none}}'
+      document.head.appendChild(style)
+    }
+    let markedBtn = null
+    let hostPlaying = false
+    let localPlayingUntil = 0
+    let playingWatch = null
+    const speakerPlaying = () => hostPlaying || Date.now() < localPlayingUntil
+    const onSpeakerClick = (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      pendingPlay.length = 0
+      void call('stop', {}).catch(() => { })
+      syncSpeaker(false)
+    }
+    function syncSpeaker(playing) {
+      const buttons = document.querySelectorAll('button[data-read-aloud]')
+      const target = playing && buttons.length > 0 ? buttons[buttons.length - 1] : null
+      if (markedBtn && (!playing || markedBtn !== target)) {
+        markedBtn.removeEventListener('click', onSpeakerClick, true)
+        if (markedBtn.isConnected) {
+          markedBtn.setAttribute('data-read-aloud', 'idle')
+          markedBtn.classList.remove('ttsrv-playing')
+          if (markedBtn.__ttsrvSaved !== undefined) markedBtn.innerHTML = markedBtn.__ttsrvSaved
+        }
+        markedBtn = null
+      }
+      if (target && target !== markedBtn && !markedBtn) {
+        target.__ttsrvSaved = target.innerHTML
+        target.setAttribute('data-read-aloud', 'playing')
+        target.classList.add('ttsrv-playing')
+        target.innerHTML = '<span class="_29jyUq_playing ttsrv-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>'
+        target.addEventListener('click', onSpeakerClick, true)
+        markedBtn = target
+      }
+    }
+    const watchPlaying = () => {
+      if (playingWatch || !hostPlaying) return
+      playingWatch = setInterval(async () => {
+        try {
+          const s = await call('auto-read?state=1')
+          hostPlaying = s.playing === true
+          syncSpeaker(speakerPlaying())
+          if (!hostPlaying && playingWatch) { clearInterval(playingWatch); playingWatch = null }
+        } catch { /* watchdog never throws */ }
+      }, 2000)
+    }
     function startAutoLoop() {
       if (autoLoopStarted) return
       autoLoopStarted = true
@@ -202,40 +288,39 @@ window.__ModuleLoader__.load({
         const holder = new AbortController()
         const killer = setTimeout(() => holder.abort(), ms)
         try {
-          return await call(`auto-read?since=${autoLatest}&wait=1`, undefined, holder.signal)
+          return await call(`auto-read?since=${autoLatest}&wait=1&ack=${ackN}`, undefined, holder.signal)
         } finally { clearTimeout(killer) }
       }
       const loop = async () => {
         for (;;) {
           try {
             if (autoLatest === 0) {
-              // First cycle of a fresh page: baseline + continue an in-flight
-              // read (pieces synthesized seconds ago) instead of skipping it.
+              // First cycle of a fresh page: pick up the whole undelivered
+              // backlog — replies synthesized while no page was listening are
+              // read on connect, not dropped.
               const base = await call('auto-read?since=0')
               autoLatest = base.latest
-              const now = Date.now()
-              const replay = (base.items ?? []).filter(item => now - (item.at ?? 0) < 15000)
-              const actx0 = audioCtx()
-              if (actx0 && replay.length > 0) {
-                for (const item of replay) {
-                  playChain = playChain.then(() => decodeAndPlay(item.wav, actx0)).catch(() => { })
-                }
-              }
-              report(`baseline latest=${autoLatest} replay=${replay.length}`)
+              autoPlayback = base.playback === 'host' ? 'host' : 'client'
+              for (const item of base.items ?? []) if (!playedN.has(item.n)) pendingPlay.push(item)
+              hostPlaying = base.playing === true
+              drainPending(autoPlayback === 'client' ? audioCtx() : null)
+              syncSpeaker(speakerPlaying())
+              watchPlaying()
+              report(`baseline latest=${autoLatest} playback=${autoPlayback} replay=${base.items?.length ?? 0}`)
             }
             autoLastPollAt = Date.now()
+            const started = Date.now()
             const data = await holdWithTimeout(30000)
             autoLatest = data.latest
+            if (data.playback) autoPlayback = data.playback === 'host' ? 'host' : 'client'
             autoLastPollAt = Date.now()
             const actx = audioCtx()
             report(`fetch ok items=${data.items?.length ?? 0} latest=${autoLatest} actx=${actx ? actx.state : 'null'}`)
-            if (actx) {
-              // Strict arrival order: decode inside the chain so mini pieces
-              // never play out of sequence.
-              for (const item of data.items ?? []) {
-                playChain = playChain.then(() => decodeAndPlay(item.wav, actx)).catch(() => { })
-              }
-            }
+            for (const item of data.items ?? []) if (!playedN.has(item.n)) pendingPlay.push(item)
+            hostPlaying = data.playing === true
+            drainPending(autoPlayback === 'client' ? actx : null)
+            syncSpeaker(speakerPlaying())
+            watchPlaying()
             // Old host: wait param ignored, response returns immediately — pace the loop.
             const spent = Date.now() - started
             if (spent < 300) await sleep(300 - spent)
@@ -577,10 +662,10 @@ window.__ModuleLoader__.load({
       const auditionVoice = async (voice) => {
         setBusy('试听'); setError('')
         try {
-          const out = await call('test', { text: '你好，这是这个音色的试听。', voice: voiceNameOf(voice) })
+          const out = await call('test', { text: '你好，这是这个音色的试听。', voice: voiceNameOf(voice), hostPlay: autoPlayback === 'host' })
           if (audioUrl) URL.revokeObjectURL(audioUrl)
-          const bytes = Uint8Array.from(atob(out.wavBase64), c => c.charCodeAt(0))
-          setAudioUrl(URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })))
+          setAudioUrl(null)
+          if (!out.hostPlayed) playChain = playChain.then(() => decodeAndPlay(out.wavBase64, audioCtx())).catch(() => { })
         } catch (e) { fail(`试听失败: ${e.message || e}`) }
         setBusy('')
       }
@@ -602,11 +687,10 @@ window.__ModuleLoader__.load({
       const test = async () => {
         setBusy('试听'); setError('')
         try {
-          const out = await call('test', { text: testText, voice: testVoice || undefined })
+          const out = await call('test', { text: testText, voice: testVoice || undefined, hostPlay: autoPlayback === 'host' })
           if (audioUrl) URL.revokeObjectURL(audioUrl)
-          const bytes = Uint8Array.from(atob(out.wavBase64), c => c.charCodeAt(0))
-          const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }))
-          setAudioUrl(url)
+          setAudioUrl(null)
+          if (!out.hostPlayed) playChain = playChain.then(() => decodeAndPlay(out.wavBase64, audioCtx())).catch(() => { })
         } catch (e) { fail(`试听失败: ${e.message || e}`) }
         setBusy('')
       }
@@ -927,6 +1011,8 @@ window.__ModuleLoader__.load({
         reader.readAsText(file)
       }
       const ratio = value => value.toFixed(2)
+      const pieceMode = prefsDraft.pieceMode ?? state.settings?.pieceMode ?? 'punctuation'
+      const pieceMax = prefsDraft.pieceMax ?? state.settings?.pieceMax ?? 160
       const prefsView = h('div', { key: 'prefs', style: css.section }, [
         h('h2', { style: css.h2 }, '语速'),
         h('div', { style: css.row }, [
@@ -949,6 +1035,21 @@ window.__ModuleLoader__.load({
             onKeyUp: () => setPrefs({ gain }),
           }),
           h('span', { style: { minWidth: 48, textAlign: 'right' } }, ratio(gain)),
+        ]),
+        h('h2', { style: css.h2 }, '切片'),
+        h('div', { style: css.row }, [
+          h('select', { style: { ...css.input, flex: 1 }, value: pieceMode, onChange: e => setPrefs({ pieceMode: e.target.value }) }, [
+            h('option', { value: 'punctuation' }, '标点优先'),
+            h('option', { value: 'paragraph' }, '按段落'),
+            h('option', { value: 'fixed' }, '固定字数'),
+          ]),
+          h('input', {
+            type: 'number', min: 40, max: 500, step: 10, value: pieceMax,
+            style: { ...css.input, width: 72 },
+            onChange: e => setPrefsDraft({ ...prefsDraft, pieceMax: Number(e.target.value) }),
+            onPointerUp: () => setPrefs({ pieceMax }),
+            onKeyUp: () => setPrefs({ pieceMax }),
+          }),
         ]),
         h('h2', { style: css.h2 }, '提示音'),
         h('div', { style: css.row }, [
@@ -1077,6 +1178,9 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         installTurnPush(ctx)
         startChimeLoop()
+        // 自动朗读循环也在插件加载时启动，不能等面板挂载——小喇叭按钮的
+        // 播放态同步靠它的轮询，面板没开着也得跑。
+        startAutoLoop()
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
           id: 'ttsrv-engine',
