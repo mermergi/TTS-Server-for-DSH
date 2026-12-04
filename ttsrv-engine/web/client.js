@@ -659,6 +659,19 @@ window.__ModuleLoader__.load({
 
       const refreshVoices = () => run('刷新音色列表', () => call('refresh-voices', {}))
 
+      const [cloneUrl, setCloneUrl] = React.useState('')
+      const [cloneName, setCloneName] = React.useState('')
+      const cloneVoiceAction = async () => {
+        setBusy('克隆音色'); setError('')
+        try {
+          await call('clone-voice', { url: cloneUrl.trim(), name: cloneName.trim() })
+          setCloneUrl('')
+          setCloneName('')
+          await refresh()
+        } catch (e) { fail(`克隆失败: ${e.message || e}`) }
+        setBusy('')
+      }
+
       const auditionVoice = async (voice) => {
         setBusy('试听'); setError('')
         try {
@@ -807,6 +820,27 @@ window.__ModuleLoader__.load({
           value: voiceQuery,
           onChange: e => setVoiceQuery(e.target.value),
         }),
+        h('div', { key: 'clone', style: css.row }, [
+          h('input', {
+            key: 'clone-url',
+            style: { ...css.input, flex: 1, minWidth: 0 },
+            placeholder: '音频 URL（10~20 秒，克隆成音色）',
+            value: cloneUrl,
+            onChange: e => setCloneUrl(e.target.value),
+          }),
+          h('input', {
+            key: 'clone-name',
+            style: { ...css.input, width: 110 },
+            placeholder: '音色名',
+            value: cloneName,
+            onChange: e => setCloneName(e.target.value),
+          }),
+          h('button', {
+            style: css.btn,
+            disabled: busy !== '' || cloneUrl.trim() === '',
+            onClick: cloneVoiceAction,
+          }, busy === '克隆音色' ? '克隆中…' : '克隆'),
+        ]),
         h('div', { key: 'tools', style: css.row }, [
           h('button', { style: css.btn, disabled: busy !== '', onClick: refreshVoices, title: '清掉缓存的音色列表并重新向服务拉取' }, busy === '刷新音色列表' ? '刷新中…' : '⟳ 刷新音色列表'),
           h('span', { style: css.muted }, '✎ 可给音色起显示名'),

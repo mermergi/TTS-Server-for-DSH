@@ -7,6 +7,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createDebugLog } from '../lib/debug.js'
 import { wavWrap } from '../lib/wavwrap.js'
+import { prepareCloneAudio } from '../lib/clone-audio.js'
 
 const BASE = '/api/ttsrv-engine'
 
@@ -305,6 +306,22 @@ export function registerTtsrvUi(ctx, deps) {
         refreshProvider()
       }
       return state()
+    }],
+    ['POST', `${BASE}/clone-voice`, async (body) => {
+      const url = String(body?.url ?? '').trim()
+      if (url === '') throw new Error('音频链接为空')
+      const name = String(body?.name ?? '').trim()
+      const lang = String(body?.lang ?? '').trim()
+      // 下载链接在这里先抓下来：需要登录/防盗链的直链百炼自己抓不到；
+      // 格式不符合复刻要求的（mp3/m4a/ogg/出格 wav）用 ffmpeg 转成达标 WAV，
+      // 再以 data URI 交给引擎（同一 URL 的去重前缀按原链接算不变）。
+      const audioInput = await prepareCloneAudio(url, { log, debugLog })
+      const results = await runtime.cloneVoices([{ url: audioInput, name, lang, dedupeKey: url }])
+      const first = results[0]
+      if (!first || !first.id) throw new Error(first?.error || '克隆失败')
+      refreshProvider()
+      log('info', `音色克隆: ${first.id}（${first.created ? '新建' : '已存在'}）`)
+      return { ...state(), cloned: first }
     }],
     ['POST', `${BASE}/import`, async (body) => {
       if (typeof body.path === 'string' && body.path.trim() !== '') {

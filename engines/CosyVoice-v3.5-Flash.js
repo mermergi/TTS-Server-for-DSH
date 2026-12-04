@@ -223,14 +223,15 @@ function urlPrefix(url) {
 }
 
 /**
- * 用一段音频的 URL 直接复刻音色（百炼 voice-enrollment create_voice）。
- * 同一 URL 只注册一次：已有同前缀音色（OK/DEPLOYING）就直接返回它。
+ * 用一段音频直接复刻音色（百炼 voice-enrollment create_voice）。
+ * url 可以是公网链接、data URI；dedupeUrl 是去重键（同一条音频永远同一个
+ * 前缀音色，直接返回已有音色，绝不重复注册）。
  */
-function cloneVoice(apikey, url, name, lang) {
+function cloneVoice(apikey, url, name, lang, dedupeUrl) {
     if (url.indexOf('http://') !== 0 && url.indexOf('https://') !== 0 && url.indexOf('data:') !== 0) {
         throw '音频链接不合法（要公网 http/https 地址或 data URI）：' + url;
     }
-    var prefix = urlPrefix(url);
+    var prefix = urlPrefix(dedupeUrl || url);
     var marker = MODEL + '-' + prefix + '-';
     var list = fetchVoices(apikey);
     for (var i = 0; i < list.length; i++) {
@@ -258,7 +259,7 @@ var PluginJS = {
     'id': 'mermergi.tts.cosyvoice.v35flash',
     'author': 'tts-relay',
     'description': '百炼 CosyVoice v3.5 Flash：音色从账号自动拉取（声音复刻/声音设计），支持语速、音量、音调、目标语言与合成指令',
-    'version': 2,
+    'version': 3,
     'vars': {
         apikey: {
             label: 'API 密钥',
@@ -421,8 +422,10 @@ var EditorJS = {
         return out;
     },
 
-    /** 音色克隆入口（DSH ttsrv-engine 面板驱动）：requests = [{ url, name, lang }]。
-     * 返回 [{ id, name, created }] 或 [{ error }]；同一 URL 只注册一次。 */
+    /** 音色克隆入口（DSH ttsrv-engine 面板驱动）：requests = [{ url, name, lang, dedupeKey }]。
+     * url 支持公网链接或 data URI；dedupeKey 是去重键（通常传原始链接）。
+     * 公网链接百炼抓不到（防盗链/登录）时自动下载转 data URI 重试。
+     * 返回 [{ id, name, created }] 或 [{ error }]；同一条音频只注册一次。 */
     'cloneVoices': function (requests) {
         var apikey = userVar('apikey');
         if (apikey.length === 0) throw '请先在插件配置里填「API 密钥」（百炼控制台 → API-KEY）';
@@ -432,9 +435,19 @@ var EditorJS = {
             var r = reqs[i] || {};
             var url = String(r.url || '').trim();
             var name = String(r.name || '').trim();
+            var dedupe = String(r.dedupeKey || url).trim();
             try {
                 if (url.length === 0) throw '音频链接为空';
-                out.push(cloneVoice(apikey, url, name, String(r.lang || '').trim()));
+                try {
+                    out.push(cloneVoice(apikey, url, name, String(r.lang || '').trim(), dedupe));
+                } catch (first) {
+                    // 链接百炼自己抓不到时：本机下载转 data URI 再试一次
+                    if (url.indexOf('data:') === 0 || dedupe.indexOf('data:') === 0) throw first;
+                    var bytes = ttsrv.httpGetBytes(url);
+                    if (bytes === null || bytes.length < 1024) throw first;
+                    var uri = 'data:audio/mpeg;base64,' + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP);
+                    out.push(cloneVoice(apikey, uri, name, String(r.lang || '').trim(), dedupe));
+                }
             } catch (e) {
                 out.push({ error: String(typeof e === 'object' && e !== null && e.message ? e.message : e) });
             }

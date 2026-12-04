@@ -353,13 +353,11 @@ export class EngineRuntime {
     await this.#waitForReady(worker)
 
     this.engineMeta = { name: record.name || record.id, id: record.id, pluginId: record.pluginId, userVars }
+    this.record = record
 
     const voices = await this.#loadVoices(record)
-    const voiceIds = voices.length > 0
-      ? voices.map(([id]) => String(id))
-      : [userVars.default_speaker || 'default']
     if (voices.length === 0) {
-      this.log('warn', `引擎「${record.name}」没有返回音色列表，使用兜底音色 ${voiceIds[0]}`)
+      this.log('warn', `引擎「${record.name}」没有返回音色列表，使用兜底音色 ${userVars.default_speaker || 'default'}`)
     }
 
     let sampleRate = config.sampleRate
@@ -372,6 +370,17 @@ export class EngineRuntime {
     // localized label); the style id stays the engine-facing key. Panel-side
     // aliases (record.voiceAliases) win over the engine-provided name, and
     // duplicate display names get a numeric suffix for unambiguous menus.
+    this.#applyVoices(record, voices, sampleRate)
+    if (missing.length === 0) {
+      this.availability.publish({ phase: 'ready' })
+    }
+    this.log('info', `引擎就绪: ${this.facts.name}（导入自 ${record.source}），音色 ${this.facts.voices.length} 个，采样率 ${sampleRate}Hz，格式 ${config.audioFormat}`)
+  }
+
+  /** Rebuild facts' voice fields from a freshly loaded [id, meta] pair list. */
+  #applyVoices(record, voices, sampleRate) {
+    const userVars = this.engineMeta.userVars
+    const voiceIds = voices.length > 0 ? voices.map(([id]) => String(id)) : [userVars.default_speaker || 'default']
     const voiceMeta = voices.length > 0 ? Object.fromEntries(voices) : {}
     const aliases = record.voiceAliases ?? {}
     const usedNames = new Set()
@@ -386,21 +395,31 @@ export class EngineRuntime {
       usedNames.add(name)
       return { id, name }
     })
-    const voiceByName = new Map(voiceList.map(v => [v.name, v.id]))
-
     this.facts = {
-      id: record.id,
-      name: record.name || record.id,
+      ...(this.facts ?? { id: record.id, name: record.name || record.id, missingVars: [] }),
       voices: voiceIds,
       voiceList,
       sampleRate,
       meta: voiceMeta,
-      missingVars: missing,
     }
-    if (missing.length === 0) {
-      this.availability.publish({ phase: 'ready' })
+  }
+
+  /** 音色克隆：走引擎的 EditorJS.cloneVoices（声音复刻类引擎提供）。
+   * 成功的音色记别名，重拉列表并就地更新 facts；无此入口的引擎报错。 */
+  async cloneVoices(requests) {
+    const record = this.record
+    if (!record || !this.worker) throw new Error('引擎尚未启动')
+    const results = await this.#call('editor', 'cloneVoices', [requests], 180000)
+    if (!Array.isArray(results)) throw new Error('引擎 cloneVoices 返回的不是数组')
+    for (const r of results) {
+      if (r && r.id && r.name) this.library.setVoiceAlias(record.id, r.id, r.name)
     }
-    this.log('info', `引擎就绪: ${this.facts.name}（导入自 ${record.source}），音色 ${voiceIds.length} 个，采样率 ${sampleRate}Hz，格式 ${config.audioFormat}`)
+    this.library.setVoiceCache(record.id, null)
+    const voices = await this.#loadVoices(record)
+    this.#applyVoices(record, voices, this.facts?.sampleRate ?? this.config.sampleRate)
+    const okCount = results.filter(r => r && r.id).length
+    this.log('info', `音色克隆完成：${okCount}/${results.length} 个成功`)
+    return results
   }
 
   /** Resolve what the caller picked (display name or style id) to the style id. */
