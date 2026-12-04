@@ -36,9 +36,13 @@ var PRESET_LABELS = {
 
 var DESIGN_VOICE_ID = 'voice-design';
 
-/* 克隆音色表：名字 → 参考音频 data URI。模块内存 + 引擎私有文件持久化。 */
+/* 克隆/设计音色表：名字 → 参考音频 data URI / 音色描述。
+ * MiMo 的复刻与设计都是无状态的（每次请求都要带样本或描述），
+ * 插件把它们存成本地表，宿主落盘，跨重启保留。 */
 var CLONE_FILE = 'mimo-clones.json';
 var CLONES = null;
+var DESIGN_FILE = 'mimo-designs.json';
+var DESIGNS = null;
 
 // ───────────────────────── 小工具 ─────────────────────────
 
@@ -47,27 +51,36 @@ function userVar(name) {
     return (v === undefined || v === null) ? '' : String(v).trim();
 }
 
-function saveClones() {
+function saveTable(file, table) {
     if (typeof fs !== 'undefined' && fs && typeof fs.writeText === 'function') {
-        try { fs.writeText(CLONE_FILE, JSON.stringify(CLONES)) } catch (e) { }
+        try { fs.writeText(file, JSON.stringify(table)) } catch (e) { }
     }
 }
 
-function loadClones() {
-    if (CLONES !== null) return CLONES;
-    CLONES = {};
+function loadTable(file, cache) {
+    if (cache !== null) return cache;
+    var out = {};
     if (typeof fs !== 'undefined' && fs && typeof fs.readText === 'function') {
         try {
-            var raw = fs.readText(CLONE_FILE);
-            var parsed = JSON.parse(raw);
+            var parsed = JSON.parse(fs.readText(file));
             if (parsed && typeof parsed === 'object') {
                 for (var k in parsed) {
-                    if (Object.prototype.hasOwnProperty.call(parsed, k)) CLONES[k] = String(parsed[k]);
+                    if (Object.prototype.hasOwnProperty.call(parsed, k)) out[k] = String(parsed[k]);
                 }
             }
         } catch (e) { /* 没存过就当空表 */ }
     }
+    return out;
+}
+
+function loadClones() {
+    CLONES = loadTable(CLONE_FILE, CLONES);
     return CLONES;
+}
+
+function loadDesigns() {
+    DESIGNS = loadTable(DESIGN_FILE, DESIGNS);
+    return DESIGNS;
 }
 
 function hash36(text) {
@@ -194,12 +207,6 @@ var PluginJS = {
             hint: '可选。自然语言控制语气情绪，例如「用轻快上扬的语调，带点小骄傲」，不会出现在语音里',
             binding: 'user_input',
             required: false
-        },
-        voice_design: {
-            label: '音色设计描述',
-            hint: '可选。填了之后音色列表会出现「音色设计」，用文字描述定制音色，例如「五十多岁的中年男性，嗓音略带沙哑，语速缓慢而沉稳」',
-            binding: 'user_input',
-            required: false
         }
     },
 
@@ -215,6 +222,7 @@ var PluginJS = {
         if (hint.length > 0) instruction = instruction.length > 0 ? instruction + '；' + hint : hint;
 
         var clones = loadClones();
+        var designs = loadDesigns();
         var data;
 
         if (voice.indexOf('data:') === 0) {
@@ -222,9 +230,10 @@ var PluginJS = {
             data = synth(text, apikey, 'clone', voice, instruction, MODEL_CLONE, null);
         } else if (Object.prototype.hasOwnProperty.call(clones, voice)) {
             data = synth(text, apikey, 'clone', clones[voice], instruction, MODEL_CLONE, null);
-        } else if (voice === DESIGN_VOICE_ID || voice === '音色设计') {
-            var desc = userVar('voice_design');
-            if (desc.length === 0) throw '音色设计需要先在插件配置里填「音色设计描述」';
+        } else if (voice === DESIGN_VOICE_ID || Object.prototype.hasOwnProperty.call(designs, voice)) {
+            // 音色设计：描述当 user 消息（必填），不传 audio.voice
+            var desc = Object.prototype.hasOwnProperty.call(designs, voice) ? designs[voice] : '';
+            if (desc.length === 0) throw '音色设计需要描述（在音色选择页「设计」入口创建）';
             data = synth(text, apikey, 'design', '', desc, MODEL_DESIGN, { optimize_text_preview: false });
         } else if (voice.length === 0) {
             data = synth(text, apikey, 'preset', 'mimo_default', instruction, MODEL_PRESET, null);
@@ -259,8 +268,11 @@ var EditorJS = {
             var id = PRESET_VOICES[i];
             out[id] = PRESET_LABELS[id] || id;
         }
-        if (userVar('voice_design').length > 0) {
-            out[DESIGN_VOICE_ID] = '音色设计';
+        var designs = loadDesigns();
+        for (var dname in designs) {
+            if (Object.prototype.hasOwnProperty.call(designs, dname)) {
+                out[dname] = dname + '（设计）';
+            }
         }
         var clones = loadClones();
         for (var name in clones) {
@@ -315,7 +327,41 @@ var EditorJS = {
                 out.push({ error: String(typeof e === 'object' && e !== null && e.message ? e.message : e) });
             }
         }
-        if (dirty) saveClones();
+        if (dirty) saveTable(CLONE_FILE, clones);
+        return out;
+    },
+
+    /** 音色设计入口（与克隆同一套钩子约定）：requests = [{ name, description }]。
+     * 设计同样是无状态的（描述随请求走），插件本地存「名字 → 描述」表；
+     * 同一段描述只存一份，重名覆盖。 */
+    'designVoices': function (requests) {
+        var out = [];
+        var reqs = requests || [];
+        var designs = loadDesigns();
+        var dirty = false;
+        for (var i = 0; i < reqs.length; i++) {
+            var r = reqs[i] || {};
+            var description = String(r.description || '').trim();
+            var name = String(r.name || '').trim();
+            try {
+                if (description.length === 0) throw '音色描述为空';
+                var hit = '';
+                for (var existing in designs) {
+                    if (designs[existing] === description) { hit = existing; break; }
+                }
+                if (hit.length > 0) {
+                    out.push({ id: hit, name: name.length > 0 ? name : hit, created: false });
+                    continue;
+                }
+                if (name.length === 0) name = '设计-' + hash36(description).substring(0, 8);
+                designs[name] = description;
+                dirty = true;
+                out.push({ id: name, name: name, created: true });
+            } catch (e) {
+                out.push({ error: String(typeof e === 'object' && e !== null && e.message ? e.message : e) });
+            }
+        }
+        if (dirty) saveTable(DESIGN_FILE, designs);
         return out;
     },
 

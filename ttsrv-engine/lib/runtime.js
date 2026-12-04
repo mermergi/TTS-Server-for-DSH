@@ -351,10 +351,13 @@ export class EngineRuntime {
     worker.on('message', (message) => { this.#onMessage(message) })
     worker.on('exit', () => { this.#onWorkerExit(record) })
 
-    // Clone capability comes from the worker's ready payload: engines declare
-    // it by shipping EditorJS.cloneVoices; anything else stays read-only.
+    // Voice-creator capabilities come from the worker's ready payload: engines
+    // declare each by shipping the matching EditorJS hook. Legacy engines that
+    // only reported canClone still map onto cloneVoices.
     const ready = await this.#waitForReady(worker)
-    this.canClone = ready?.canClone === true
+    this.capabilities = ready?.capabilities && typeof ready.capabilities === 'object'
+      ? { cloneVoices: false, designVoices: false, ...ready.capabilities }
+      : { cloneVoices: ready?.canClone === true, designVoices: false }
 
     this.engineMeta = { name: record.name || record.id, id: record.id, pluginId: record.pluginId, userVars }
     this.record = record
@@ -405,18 +408,19 @@ export class EngineRuntime {
       voiceList,
       sampleRate,
       meta: voiceMeta,
-      canClone: this.canClone === true,
+      canClone: this.capabilities?.cloneVoices === true,
+      capabilities: this.capabilities ?? {},
     }
   }
 
-  /** 音色克隆：走引擎的 EditorJS.cloneVoices（声明了克隆能力的引擎）。
-   * 成功的音色记别名，重拉列表并就地更新 facts；未声明的引擎直接报错。 */
-  async cloneVoices(requests) {
+  /** 音色创建钩子（克隆 / 设计 / 未来的同类能力，由引擎声明 EditorJS.<action>）。
+   * 成功的音色记别名，重拉列表并就地更新 facts；未声明的动作直接拒绝。 */
+  async createVoices(action, requests) {
     const record = this.record
     if (!record || !this.worker) throw new Error('引擎尚未启动')
-    if (this.canClone !== true) throw new Error('当前引擎没有声明音色克隆能力（缺少 EditorJS.cloneVoices 入口）')
-    const results = await this.#call('editor', 'cloneVoices', [requests], 180000)
-    if (!Array.isArray(results)) throw new Error('引擎 cloneVoices 返回的不是数组')
+    if (!this.capabilities?.[action]) throw new Error(`当前引擎没有声明 ${action} 能力`)
+    const results = await this.#call('editor', action, [requests], 180000)
+    if (!Array.isArray(results)) throw new Error(`引擎 ${action} 返回的不是数组`)
     for (const r of results) {
       if (r && r.id && r.name) this.library.setVoiceAlias(record.id, r.id, r.name)
     }
@@ -424,8 +428,13 @@ export class EngineRuntime {
     const voices = await this.#loadVoices(record)
     this.#applyVoices(record, voices, this.facts?.sampleRate ?? this.config.sampleRate)
     const okCount = results.filter(r => r && r.id).length
-    this.log('info', `音色克隆完成：${okCount}/${results.length} 个成功`)
+    this.log('info', `音色创建（${action}）完成：${okCount}/${results.length} 个成功`)
     return results
+  }
+
+  /** 兼容入口：音色克隆。 */
+  async cloneVoices(requests) {
+    return this.createVoices('cloneVoices', requests)
   }
 
   /** Resolve what the caller picked (display name or style id) to the style id. */

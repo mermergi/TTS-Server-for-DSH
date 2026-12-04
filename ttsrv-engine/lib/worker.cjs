@@ -416,6 +416,13 @@ parentPort.on('message', (message) => {
 
 process.on('uncaughtException', (error) => logger.e('引擎未捕获异常: ' + describe(error)))
 
-// Clone capability declaration: an engine that ships EditorJS.cloneVoices is
-// clone-capable; the panel gates its clone UI on this.
-send('ready', { canClone: typeof engine.EditorJS?.cloneVoices === 'function' })
+// Voice-creator capability declaration: an engine declares each capability by
+// shipping the matching EditorJS hook (cloneVoices, designVoices, …). The
+// panel renders one entry row per declared capability.
+send('ready', {
+  canClone: typeof engine.EditorJS?.cloneVoices === 'function',
+  capabilities: {
+    cloneVoices: typeof engine.EditorJS?.cloneVoices === 'function',
+    designVoices: typeof engine.EditorJS?.designVoices === 'function',
+  },
+})

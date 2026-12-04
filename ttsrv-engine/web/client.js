@@ -528,6 +528,7 @@ window.__ModuleLoader__.load({
       const [rulesOpen, setRulesOpen] = React.useState(false)
       const [batchOpen, setBatchOpen] = React.useState(false)
       const [batchText, setBatchText] = React.useState('')
+      const [creatorDrafts, setCreatorDrafts] = React.useState({})
       const [batchRegex, setBatchRegex] = React.useState(false)
       const [customChime, setCustomChime] = React.useState(false)
       const noticeTimer = React.useRef(null)
@@ -659,16 +660,48 @@ window.__ModuleLoader__.load({
 
       const refreshVoices = () => run('刷新音色列表', () => call('refresh-voices', {}))
 
-      const [cloneUrl, setCloneUrl] = React.useState('')
-      const [cloneName, setCloneName] = React.useState('')
-      const cloneVoiceAction = async () => {
-        setBusy('克隆音色'); setError('')
+      // ---- Voice creators: one entry row per capability the engine declares
+      // (EditorJS.<action> hook). Adding a new kind of voice = adding a row
+      // definition here plus the engine hook; the renderer stays generic. ----
+      const voiceCreators = [
+        {
+          id: 'clone',
+          action: 'cloneVoices',
+          button: '克隆',
+          busy: '克隆音色',
+          fields: [
+            { key: 'url', placeholder: '音频 URL（10~20 秒，克隆成音色）', flex: 1 },
+            { key: 'name', placeholder: '音色名', width: 110 },
+          ],
+          build: f => ({ url: f.url.trim(), name: f.name.trim(), dedupeKey: f.url.trim() }),
+        },
+        {
+          id: 'design',
+          action: 'designVoices',
+          button: '设计',
+          busy: '设计音色',
+          fields: [
+            { key: 'description', placeholder: '音色描述（如：五十多岁的中年男性，嗓音略带沙哑，语速缓慢而沉稳）', flex: 1 },
+            { key: 'name', placeholder: '音色名', width: 110 },
+          ],
+          build: f => ({ description: f.description.trim(), name: f.name.trim() }),
+        },
+      ]
+      const creatorDraft = (creatorId, key) => creatorDrafts[`${creatorId}:${key}`] ?? ''
+      const setCreatorDraft = (creatorId, key, value) => setCreatorDrafts(d => ({ ...d, [`${creatorId}:${key}`]: value }))
+      const createVoiceAction = async (def) => {
+        setBusy(def.busy); setError('')
         try {
-          await call('clone-voice', { url: cloneUrl.trim(), name: cloneName.trim() })
-          setCloneUrl('')
-          setCloneName('')
+          const fields = {}
+          def.fields.forEach(f => { fields[f.key] = creatorDraft(def.id, f.key) })
+          await call('voice-create', { action: def.action, requests: [def.build(fields)] })
+          setCreatorDrafts(d => {
+            const next = { ...d }
+            def.fields.forEach(f => { delete next[`${def.id}:${f.key}`] })
+            return next
+          })
           await refresh()
-        } catch (e) { fail(`克隆失败: ${e.message || e}`) }
+        } catch (e) { fail(`${def.button}失败: ${e.message || e}`) }
         setBusy('')
       }
 
@@ -820,27 +853,22 @@ window.__ModuleLoader__.load({
           value: voiceQuery,
           onChange: e => setVoiceQuery(e.target.value),
         }),
-        state.facts?.canClone && h('div', { key: 'clone', style: css.row }, [
-          h('input', {
-            key: 'clone-url',
-            style: { ...css.input, flex: 1, minWidth: 0 },
-            placeholder: '音频 URL（10~20 秒，克隆成音色）',
-            value: cloneUrl,
-            onChange: e => setCloneUrl(e.target.value),
-          }),
-          h('input', {
-            key: 'clone-name',
-            style: { ...css.input, width: 110 },
-            placeholder: '音色名',
-            value: cloneName,
-            onChange: e => setCloneName(e.target.value),
-          }),
-          h('button', {
-            style: css.btn,
-            disabled: busy !== '' || cloneUrl.trim() === '',
-            onClick: cloneVoiceAction,
-          }, busy === '克隆音色' ? '克隆中…' : '克隆'),
-        ]),
+        ...voiceCreators
+          .filter(def => state.facts?.capabilities?.[def.action])
+          .map(def => h('div', { key: def.id, style: css.row }, [
+            ...def.fields.map(f => h('input', {
+              key: `${def.id}-${f.key}`,
+              style: { ...css.input, ...(f.flex ? { flex: f.flex, minWidth: 0 } : {}), ...(f.width ? { width: f.width } : {}) },
+              placeholder: f.placeholder,
+              value: creatorDraft(def.id, f.key),
+              onChange: e => setCreatorDraft(def.id, f.key, e.target.value),
+            })),
+            h('button', {
+              style: css.btn,
+              disabled: busy !== '' || def.fields.some(f => creatorDraft(def.id, f.key).trim() === '') || (def.id === 'clone' && creatorDraft(def.id, 'url').trim() === ''),
+              onClick: () => createVoiceAction(def),
+            }, busy === def.busy ? `${def.button}中…` : def.button),
+          ])),
         h('div', { key: 'tools', style: css.row }, [
           h('button', { style: css.btn, disabled: busy !== '', onClick: refreshVoices, title: '清掉缓存的音色列表并重新向服务拉取' }, busy === '刷新音色列表' ? '刷新中…' : '⟳ 刷新音色列表'),
           h('span', { style: css.muted }, '✎ 可给音色起显示名'),

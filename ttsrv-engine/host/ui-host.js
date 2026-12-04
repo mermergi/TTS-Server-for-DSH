@@ -91,6 +91,25 @@ export function registerTtsrvUi(ctx, deps) {
     return loose?.name
   }
 
+  /** Per-action request preprocessing. Cloning pulls the audio down here first
+   * (hotlink-protected direct links are invisible to the provider) and turns
+   * anything off-spec into a compliant WAV data URI; dedupeKey stays the
+   * original URL. Other actions pass through untouched. */
+  const prepareRequests = async (action, requests) => {
+    if (action !== 'cloneVoices') return requests
+    const out = []
+    for (const request of requests) {
+      const item = { ...(request ?? {}) }
+      const url = String(item.url ?? '').trim()
+      if (/^https?:/i.test(url)) {
+        item.url = await prepareCloneAudio(url, { log, debugLog })
+        item.dedupeKey = String(item.dedupeKey ?? '').trim() || url
+      }
+      out.push(item)
+    }
+    return out
+  }
+
   const state = () => {
     // The synthesis registry owns the persisted voice preference; read it so
     // the panel can show and switch the current voice.
@@ -111,6 +130,7 @@ export function registerTtsrvUi(ctx, deps) {
         sampleRate: runtime.facts.sampleRate,
         missingVars: runtime.facts.missingVars,
         canClone: runtime.facts.canClone === true,
+        capabilities: runtime.facts.capabilities ?? {},
       },
       providerId: config.providerId,
       selectedMatches,
@@ -310,21 +330,17 @@ export function registerTtsrvUi(ctx, deps) {
       }
       return state()
     }],
-    ['POST', `${BASE}/clone-voice`, async (body) => {
-      const url = String(body?.url ?? '').trim()
-      if (url === '') throw new Error('音频链接为空')
-      const name = String(body?.name ?? '').trim()
-      const lang = String(body?.lang ?? '').trim()
-      // 下载链接在这里先抓下来：需要登录/防盗链的直链百炼自己抓不到；
-      // 格式不符合复刻要求的（mp3/m4a/ogg/出格 wav）用 ffmpeg 转成达标 WAV，
-      // 再以 data URI 交给引擎（同一 URL 的去重前缀按原链接算不变）。
-      const audioInput = await prepareCloneAudio(url, { log, debugLog })
-      const results = await runtime.cloneVoices([{ url: audioInput, name, lang, dedupeKey: url }])
+    ['POST', `${BASE}/voice-create`, async (body) => {
+      const action = String(body?.action ?? '').trim()
+      if (!/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(action)) throw new Error('action 不合法')
+      const requests = Array.isArray(body?.requests) ? body.requests : []
+      if (requests.length === 0) throw new Error('requests 为空')
+      const results = await runtime.createVoices(action, await prepareRequests(action, requests))
       const first = results[0]
-      if (!first || !first.id) throw new Error(first?.error || '克隆失败')
+      if (!first || !first.id) throw new Error(first?.error || '创建失败')
       refreshProvider()
-      log('info', `音色克隆: ${first.id}（${first.created ? '新建' : '已存在'}）`)
-      return { ...state(), cloned: first }
+      log('info', `音色创建（${action}）: ${first.id}（${first.created ? '新建' : '已存在'}）`)
+      return { ...state(), created: first }
     }],
     ['POST', `${BASE}/import`, async (body) => {
       if (typeof body.path === 'string' && body.path.trim() !== '') {
