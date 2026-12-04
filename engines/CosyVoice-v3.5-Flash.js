@@ -252,6 +252,41 @@ function cloneVoice(apikey, url, name, lang, dedupeUrl) {
     return { id: vid, name: name.length > 0 ? name : vid, created: true };
 }
 
+// ───────────────────────── 声音设计（描述直建音色） ─────────────────────────
+
+/**
+ * 用一段声音描述直接创建音色（voice-enrollment create_voice + voice_prompt）。
+ * 返回的 voice_id 形如 {MODEL}-vd-{prefix}-{id}；prefix 由描述哈希而来，
+ * 同一段描述永远同一个音色，绝不重复创建。preview_text 必填，给个通用句子。
+ */
+function designVoice(apikey, prompt, name, previewText, dedupePrompt) {
+    if (prompt.length === 0) throw '音色描述为空';
+    if (prompt.length > 500) prompt = prompt.substring(0, 500);
+    var prefix = urlPrefix(dedupePrompt || prompt);
+    var marker = MODEL + '-vd-' + prefix + '-';
+    var list = fetchVoices(apikey);
+    for (var i = 0; i < list.length; i++) {
+        var existId = String(list[i].voice_id || '');
+        var st = list[i].status ? String(list[i].status) : 'OK';
+        if (existId.indexOf(marker) === 0 && (st === 'OK' || st === 'DEPLOYING')) {
+            return { id: existId, name: name.length > 0 ? name : voiceLabel(list[i]), created: false };
+        }
+    }
+    var input = {
+        action: 'create_voice',
+        target_model: MODEL,
+        prefix: prefix,
+        voice_prompt: prompt,
+        preview_text: (previewText.length > 0 ? previewText : '你好，这是用设计出来的音色说的一段话。').substring(0, 200)
+    };
+    var resp = postJson('/api/v1/services/audio/tts/customization',
+        { model: 'voice-enrollment', input: input }, apikey, 60000);
+    var vid = (resp && resp.output && resp.output.voice_id) ? String(resp.output.voice_id) : '';
+    if (vid.length === 0) throw '音色设计没返回 voice_id：' + JSON.stringify(resp).substring(0, 200);
+    VOICE_CACHE = null;  // 下次 getVoices 现拉，新音色马上可见
+    return { id: vid, name: name.length > 0 ? name : (prompt.length > 20 ? prompt.substring(0, 20) : prompt), created: true };
+}
+
 // ───────────────────────── 合成 ─────────────────────────
 
 var PluginJS = {
@@ -259,7 +294,7 @@ var PluginJS = {
     'id': 'mermergi.tts.cosyvoice.v35flash',
     'author': 'tts-relay',
     'description': '百炼 CosyVoice v3.5 Flash：音色从账号自动拉取（声音复刻/声音设计），支持语速、音量、音调、目标语言与合成指令',
-    'version': 3,
+    'version': 4,
     'vars': {
         apikey: {
             label: 'API 密钥',
@@ -456,6 +491,28 @@ var EditorJS = {
                     var uri = 'data:audio/mpeg;base64,' + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP);
                     out.push(cloneVoice(apikey, uri, name, String(r.lang || '').trim(), dedupe));
                 }
+            } catch (e) {
+                out.push({ error: String(typeof e === 'object' && e !== null && e.message ? e.message : e) });
+            }
+        }
+        return out;
+    },
+
+    /** 音色设计入口（与克隆同一套钩子约定）：requests = [{ description, name, previewText?, dedupeKey? }]。
+     * 同一段描述（按哈希）只创建一次；preview_text 用通用句子。 */
+    'designVoices': function (requests) {
+        var apikey = userVar('apikey');
+        if (apikey.length === 0) throw '请先在插件配置里填「API 密钥」（百炼控制台 → API-KEY）';
+        var out = [];
+        var reqs = requests || [];
+        for (var i = 0; i < reqs.length; i++) {
+            var r = reqs[i] || {};
+            try {
+                out.push(designVoice(apikey,
+                    String(r.description || '').trim(),
+                    String(r.name || '').trim(),
+                    String(r.previewText || '').trim(),
+                    String(r.dedupeKey || r.description || '').trim()));
             } catch (e) {
                 out.push({ error: String(typeof e === 'object' && e !== null && e.message ? e.message : e) });
             }
