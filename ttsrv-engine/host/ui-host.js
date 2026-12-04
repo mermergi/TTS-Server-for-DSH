@@ -261,6 +261,8 @@ export function registerTtsrvUi(ctx, deps) {
           hint: row.hint,
           binding: row.binding,
           loginUrl: row.loginUrl || undefined,
+          required: row.required === true ? true : (row.declared ? false : undefined),
+          defaultValue: row.defaultValue || undefined,
           set: Boolean(String(row.value).trim()),
           preview: String(row.value).trim() ? mask(row.value) : '(空)',
         })),

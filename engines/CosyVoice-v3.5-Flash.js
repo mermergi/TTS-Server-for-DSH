@@ -266,39 +266,47 @@ var PluginJS = {
             hint: '百炼控制台 → API-KEY，形如 sk-xxxxxxxx',
             loginUrl: 'https://bailian.console.aliyun.com/?tab=model#/api-key',
             loginDesc: '在百炼控制台创建 API-KEY 后填到这里（北京地域的密钥只能用北京地域的接口）',
-            binding: 'user_input'
+            binding: 'user_input',
+            required: true
         },
         workspace_id: {
             label: '业务空间 ID',
             hint: '可选。填了对不上会自动退回 dashscope.aliyuncs.com，一般留空即可',
             loginUrl: 'https://bailian.console.aliyun.com/',
             loginDesc: '百炼控制台右上角可以查看业务空间 ID',
-            binding: 'user_input'
+            binding: 'user_input',
+            required: false
         },
         endpoint: {
             label: '接口域名',
             hint: '可选。完整根地址，留空自动（北京用 dashscope.aliyuncs.com；国际站可填 https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com）',
-            binding: 'user_input'
+            binding: 'user_input',
+            required: false,
+            default: 'https://dashscope.aliyuncs.com'
         },
         voice_id: {
             label: '手动音色 ID',
             hint: '可选。音色列表拉不到（没填密钥/接口不通）时，把 voice_id 直接填这儿',
-            binding: 'user_input'
+            binding: 'user_input',
+            required: false
         },
         instruction: {
             label: '合成指令',
             hint: '可选。控制方言、情感、角色，例如「用四川话说」「语气温柔一点」',
-            binding: 'user_input'
+            binding: 'user_input',
+            required: false
         },
         voice_aliases: {
             label: '音色别名',
             hint: '可选。百炼不返回音色名，只能用 ID 认；在这儿起名，分号分隔，例如 bailian-74e42b76=妈妈; bailian-c7f0c0ec=御姐',
-            binding: 'user_input'
+            binding: 'user_input',
+            required: false
         },
         clone_url: {
             label: '复刻音频链接',
             hint: '可选。公网音频 URL（10~20 秒），打开音色列表时自动注册成音色；同一链接只注册一次',
-            binding: 'user_input'
+            binding: 'user_input',
+            required: false
         }
     },
 

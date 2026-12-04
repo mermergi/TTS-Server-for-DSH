@@ -928,11 +928,13 @@ window.__ModuleLoader__.load({
           vars && vars.engineId === viewed.id && h('div', null, [
             ...vars.variables.map(row => h('div', { key: row.key, style: css.varRow }, [
               h('label', { style: { minWidth: 90 } }, row.label),
+              row.required === true ? h('span', { style: { ...css.pill, ...css.bad } }, '必填')
+                : row.required === false ? h('span', { style: css.pill }, '可选') : null,
               h('span', { style: { ...css.muted, fontFamily: 'monospace' } }, row.preview),
               row.binding && h('span', { style: css.pill }, row.binding),
               h('input', {
                 style: { ...css.input, flex: 1 },
-                placeholder: row.set ? '留空保持不变' : '填入值…',
+                placeholder: row.set ? '留空保持不变' : (row.defaultValue ? `默认 ${row.defaultValue}` : '填入值…'),
                 value: varDrafts[row.key] ?? '',
                 onChange: e => setVarDrafts(d => ({ ...d, [row.key]: e.target.value })),
               }),

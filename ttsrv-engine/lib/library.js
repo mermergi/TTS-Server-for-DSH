@@ -10,6 +10,7 @@
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync, unlinkSync, statSync, copyFileSync } from 'node:fs'
 import { join } from 'node:path'
+import vm from 'node:vm'
 import { parseReadRules, readSettings } from './read-rules.js'
 import { createHash, randomBytes } from 'node:crypto'
 
@@ -158,7 +159,7 @@ export class EngineLibrary {
       // Imported userVars become per-engine variable defaults; overrides set
       // through the tool land in `vars` and win.
       vars: { ...(entry.userVars || {}) },
-      defVars: Object.keys(entry.defVars || {}).length > 0 ? entry.defVars : this.#scanUserVars(entry.code),
+      ...this.#varMeta({ entry }),
       bytes: entry.code.length,
     }
     const existing = this.manifest.engines.find(engine => engine.id === id)
@@ -180,6 +181,57 @@ export class EngineLibrary {
     try { unlinkSync(join(this.storeDir, `${id}.js`)) } catch { }
     if (this.manifest.activeId === id) this.manifest.activeId = this.manifest.engines[0]?.id ?? ''
     this.#saveManifest()
+  }
+
+  /** Variable metadata for an import: JSON entries carry defVars themselves;
+   * .js plugins get PluginJS.vars parsed (label/hint/binding/required/default),
+   * falling back to a bare usage scan when the code can't be evaluated. */
+  #varMeta({ entry, code }) {
+    const source = code ?? entry.code
+    if (Object.keys(entry.defVars || {}).length > 0) {
+      const defVars = {}
+      for (const [key, def] of Object.entries(entry.defVars)) {
+        if (!def || typeof def !== 'object') continue
+        defVars[key] = { ...def }
+      }
+      if (Object.keys(defVars).length > 0) return { defVars, defSource: 'declared' }
+    }
+    const parsed = this.#parseDeclaredVars(source)
+    if (parsed) return { defVars: parsed, defSource: 'declared' }
+    return { defVars: this.#scanUserVars(source), defSource: 'scanned' }
+  }
+
+  /** Evaluate a .js plugin far enough to read `PluginJS.vars` declarations.
+   * Top-level statements only build objects/functions, so a bare sandbox is
+   * enough; anything that explodes falls back to the usage scan. */
+  #parseDeclaredVars(code) {
+    if (!/['"]?vars['"]?\s*:/.test(code)) return null
+    try {
+      const context = vm.createContext({ console: { log() { }, warn() { }, error() { } } })
+      const epilogue = '\n;globalThis.__meta = (typeof PluginJS !== "undefined" && PluginJS && PluginJS.vars) ? PluginJS.vars : null'
+      const vars = vm.runInContext(code + epilogue, context, { timeout: 3000 })
+      if (!vars || typeof vars !== 'object') return null
+      const defVars = {}
+      for (const [key, def] of Object.entries(vars)) {
+        if (!def || typeof def !== 'object') continue
+        const meta = {
+          label: String(def.label ?? key),
+          hint: String(def.hint ?? ''),
+          binding: String(def.binding ?? ''),
+          loginUrl: String(def.loginUrl ?? ''),
+          loginDesc: String(def.loginDesc ?? ''),
+          // 必填：插件显式声明的才算数；没声明的保持 undefined（面板不标）
+          ...(def.required !== undefined ? { required: def.required === true } : {}),
+          // 默认值：`default` 字段，兼容直接写在 `value` 上的写法
+          ...(def.default !== undefined ? { value: String(def.default) }
+            : def.value !== undefined ? { value: String(def.value) } : {}),
+        }
+        defVars[key] = meta
+      }
+      return Object.keys(defVars).length > 0 ? defVars : null
+    } catch {
+      return null
+    }
   }
 
   /** Scan engine code for ttsrv.userVars reads; bare .js plugins carry no
@@ -211,19 +263,27 @@ export class EngineLibrary {
     return defVars
   }
 
-  /** One-time scan for engines imported before scanning existed. */
+  /** One-time metadata pass for engines imported before declared-var parsing
+   * existed: if their stored file now yields PluginJS.vars, upgrade defVars. */
   #ensureScanned(record) {
-    if (record.scanned) return
+    if (record.defSource === 'declared') return
     record.scanned = true
     try {
-      if ((!record.defVars || Object.keys(record.defVars).length === 0) && record.file) {
-        const scanned = this.#scanUserVars(readFileSync(record.file, 'utf8'))
-        if (Object.keys(scanned).length > 0) {
-          record.defVars = scanned
-          this.log('info', `引擎 ${record.name}：从代码扫描到变量 ${Object.keys(scanned).join(', ')}`)
+      if (record.file) {
+        const parsed = this.#parseDeclaredVars(readFileSync(record.file, 'utf8'))
+        if (parsed) {
+          record.defVars = parsed
+          record.defSource = 'declared'
+          this.log('info', `引擎 ${record.name}：从插件声明解析到变量 ${Object.keys(parsed).join(', ')}`)
+        } else if ((!record.defVars || Object.keys(record.defVars).length === 0)) {
+          const scanned = this.#scanUserVars(readFileSync(record.file, 'utf8'))
+          if (Object.keys(scanned).length > 0) {
+            record.defVars = scanned
+            this.log('info', `引擎 ${record.name}：从代码扫描到变量 ${Object.keys(scanned).join(', ')}`)
+          }
         }
+        this.#saveManifest()
       }
-      this.#saveManifest()
     } catch { /* unreadable file: keep going with what we have */ }
   }
 
@@ -237,17 +297,24 @@ export class EngineLibrary {
     const seen = new Set()
     for (const [key, def] of Object.entries(defs)) {
       seen.add(key)
+      // required：声明了就按声明；没声明的老插件沿用 binding 约定
+      // （user_input / cookies 视为必填）。
+      const required = def?.required !== undefined ? def.required === true
+        : (def?.binding === 'user_input' || def?.binding === 'cookies')
       rows.push({
         key,
         label: def?.label ?? key,
         hint: def?.hint ?? '',
         binding: def?.binding ?? '',
         loginUrl: def?.loginUrl ?? '',
+        required,
+        declared: def?.required !== undefined || Boolean(def?.binding),
         value: record.vars?.[key] ?? def?.value ?? '',
+        defaultValue: record.vars?.[key] === undefined ? String(def?.value ?? '') : '',
       })
     }
     for (const key of Object.keys(record.vars || {})) {
-      if (!seen.has(key)) rows.push({ key, label: key, hint: '', binding: '', loginUrl: '', value: record.vars[key] })
+      if (!seen.has(key)) rows.push({ key, label: key, hint: '', binding: '', loginUrl: '', required: false, declared: false, value: record.vars[key] })
     }
     return rows
   }
@@ -349,7 +416,7 @@ export class EngineLibrary {
   /** Required-but-empty variable keys of one engine (user must supply them). */
   missingVars(id) {
     return this.varsOf(id)
-      .filter(row => (row.binding === 'user_input' || row.binding === 'cookies') && !String(row.value).trim())
+      .filter(row => row.required && !String(row.value ?? '').trim())
       .map(row => row.key)
   }
 

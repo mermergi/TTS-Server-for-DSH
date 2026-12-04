@@ -179,22 +179,27 @@ var PluginJS = {
             hint: '小米 MiMo 开放平台（platform.xiaomimimo.com）控制台创建，TTS 系列限时免费',
             loginUrl: 'https://platform.xiaomimimo.com',
             loginDesc: '在 MiMo 开放平台控制台创建 API Key 后填到这里',
-            binding: 'user_input'
+            binding: 'user_input',
+            required: true
         },
         endpoint: {
             label: '接口域名',
-            hint: '可选。完整根地址（含 /v1），留空用 https://api.xiaomimimo.com/v1',
-            binding: 'user_input'
+            hint: '可选。完整根地址（含 /v1），留空用默认值',
+            binding: 'user_input',
+            required: false,
+            default: 'https://api.xiaomimimo.com/v1'
         },
         style: {
             label: '风格指令',
             hint: '可选。自然语言控制语气情绪，例如「用轻快上扬的语调，带点小骄傲」，不会出现在语音里',
-            binding: 'user_input'
+            binding: 'user_input',
+            required: false
         },
         voice_design: {
             label: '音色设计描述',
             hint: '可选。填了之后音色列表会出现「音色设计」，用文字描述定制音色，例如「五十多岁的中年男性，嗓音略带沙哑，语速缓慢而沉稳」',
-            binding: 'user_input'
+            binding: 'user_input',
+            required: false
         }
     },
 
