@@ -213,6 +213,44 @@ function voiceLabel(v) {
     return (prefix.length > 0 ? prefix + '-' : '') + tail;
 }
 
+// ───────────────────────── 声音复刻（音频 URL 直克隆） ─────────────────────────
+
+/** URL 的确定性前缀（≤10 位字母数字）：同一链接永远同一个 prefix，复刻天然去重。 */
+function urlPrefix(url) {
+    var h = 0;
+    for (var i = 0; i < url.length; i++) h = ((h * 131) + url.charCodeAt(i)) >>> 0;
+    return ('v' + h.toString(36)).substring(0, 10);
+}
+
+/**
+ * 用一段音频的 URL 直接复刻音色（百炼 voice-enrollment create_voice）。
+ * 同一 URL 只注册一次：已有同前缀音色（OK/DEPLOYING）就直接返回它。
+ */
+function cloneVoice(apikey, url, name, lang) {
+    if (url.indexOf('http://') !== 0 && url.indexOf('https://') !== 0 && url.indexOf('data:') !== 0) {
+        throw '音频链接不合法（要公网 http/https 地址或 data URI）：' + url;
+    }
+    var prefix = urlPrefix(url);
+    var marker = MODEL + '-' + prefix + '-';
+    var list = fetchVoices(apikey);
+    for (var i = 0; i < list.length; i++) {
+        var existId = String(list[i].voice_id || '');
+        var st = list[i].status ? String(list[i].status) : 'OK';
+        if (existId.indexOf(marker) === 0 && (st === 'OK' || st === 'DEPLOYING')) {
+            return { id: existId, name: name.length > 0 ? name : voiceLabel(list[i]), created: false };
+        }
+    }
+    var input = { action: 'create_voice', target_model: MODEL, prefix: prefix, audio: url };
+    var hint = LANG_HINTS[lang];
+    if (hint) input.language_hints = [hint];
+    var resp = postJson('/api/v1/services/audio/tts/customization',
+        { model: 'voice-enrollment', input: input }, apikey, 60000);
+    var vid = (resp && resp.output && resp.output.voice_id) ? String(resp.output.voice_id) : '';
+    if (vid.length === 0) throw '复刻没返回 voice_id：' + JSON.stringify(resp).substring(0, 200);
+    VOICE_CACHE = null;  // 下次 getVoices 现拉，新音色马上可见
+    return { id: vid, name: name.length > 0 ? name : vid, created: true };
+}
+
 // ───────────────────────── 合成 ─────────────────────────
 
 var PluginJS = {
@@ -220,7 +258,7 @@ var PluginJS = {
     'id': 'mermergi.tts.cosyvoice.v35flash',
     'author': 'tts-relay',
     'description': '百炼 CosyVoice v3.5 Flash：音色从账号自动拉取（声音复刻/声音设计），支持语速、音量、音调、目标语言与合成指令',
-    'version': 1,
+    'version': 2,
     'vars': {
         apikey: {
             label: 'API 密钥',
@@ -254,6 +292,11 @@ var PluginJS = {
         voice_aliases: {
             label: '音色别名',
             hint: '可选。百炼不返回音色名，只能用 ID 认；在这儿起名，分号分隔，例如 bailian-74e42b76=妈妈; bailian-c7f0c0ec=御姐',
+            binding: 'user_input'
+        },
+        clone_url: {
+            label: '复刻音频链接',
+            hint: '可选。公网音频 URL（10~20 秒），打开音色列表时自动注册成音色；同一链接只注册一次',
             binding: 'user_input'
         }
     },
@@ -364,6 +407,37 @@ var EditorJS = {
         // 一个都没匹配上：返回空表，用户一眼就知道是这个模型还没有音色
         if (matched === 0 && typeof console !== 'undefined') {
             console.log('账号里有 ' + list.length + ' 个自定义音色，但没有 ' + MODEL + ' 的');
+        }
+        // 「复刻音频链接」填了就自动注册成音色（同一链接只注册一次）
+        var cloneUrl = userVar('clone_url');
+        if (cloneUrl.length > 0) {
+            try {
+                var cloned = cloneVoice(apikey, cloneUrl, '', '');
+                out[cloned.id] = cloned.name;
+            } catch (e) {
+                if (typeof console !== 'undefined') console.log('URL 复刻失败：' + e);
+            }
+        }
+        return out;
+    },
+
+    /** 音色克隆入口（DSH ttsrv-engine 面板驱动）：requests = [{ url, name, lang }]。
+     * 返回 [{ id, name, created }] 或 [{ error }]；同一 URL 只注册一次。 */
+    'cloneVoices': function (requests) {
+        var apikey = userVar('apikey');
+        if (apikey.length === 0) throw '请先在插件配置里填「API 密钥」（百炼控制台 → API-KEY）';
+        var out = [];
+        var reqs = requests || [];
+        for (var i = 0; i < reqs.length; i++) {
+            var r = reqs[i] || {};
+            var url = String(r.url || '').trim();
+            var name = String(r.name || '').trim();
+            try {
+                if (url.length === 0) throw '音频链接为空';
+                out.push(cloneVoice(apikey, url, name, String(r.lang || '').trim()));
+            } catch (e) {
+                out.push({ error: String(typeof e === 'object' && e !== null && e.message ? e.message : e) });
+            }
         }
         return out;
     },
