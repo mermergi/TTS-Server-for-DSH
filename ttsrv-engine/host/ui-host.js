@@ -110,6 +110,7 @@ export function registerTtsrvUi(ctx, deps) {
         voices: runtime.facts.voiceList ?? [],
         sampleRate: runtime.facts.sampleRate,
         missingVars: runtime.facts.missingVars,
+        canClone: runtime.facts.canClone === true,
       },
       providerId: config.providerId,
       selectedMatches,

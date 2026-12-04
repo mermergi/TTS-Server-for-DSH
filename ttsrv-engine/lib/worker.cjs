@@ -409,4 +409,6 @@ parentPort.on('message', (message) => {
 
 process.on('uncaughtException', (error) => logger.e('引擎未捕获异常: ' + describe(error)))
 
-send('ready', {})
+// Clone capability declaration: an engine that ships EditorJS.cloneVoices is
+// clone-capable; the panel gates its clone UI on this.
+send('ready', { canClone: typeof engine.EditorJS?.cloneVoices === 'function' })

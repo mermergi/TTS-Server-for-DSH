@@ -350,7 +350,10 @@ export class EngineRuntime {
     worker.on('message', (message) => { this.#onMessage(message) })
     worker.on('exit', () => { this.#onWorkerExit(record) })
 
-    await this.#waitForReady(worker)
+    // Clone capability comes from the worker's ready payload: engines declare
+    // it by shipping EditorJS.cloneVoices; anything else stays read-only.
+    const ready = await this.#waitForReady(worker)
+    this.canClone = ready?.canClone === true
 
     this.engineMeta = { name: record.name || record.id, id: record.id, pluginId: record.pluginId, userVars }
     this.record = record
@@ -401,14 +404,16 @@ export class EngineRuntime {
       voiceList,
       sampleRate,
       meta: voiceMeta,
+      canClone: this.canClone === true,
     }
   }
 
-  /** 音色克隆：走引擎的 EditorJS.cloneVoices（声音复刻类引擎提供）。
-   * 成功的音色记别名，重拉列表并就地更新 facts；无此入口的引擎报错。 */
+  /** 音色克隆：走引擎的 EditorJS.cloneVoices（声明了克隆能力的引擎）。
+   * 成功的音色记别名，重拉列表并就地更新 facts；未声明的引擎直接报错。 */
   async cloneVoices(requests) {
     const record = this.record
     if (!record || !this.worker) throw new Error('引擎尚未启动')
+    if (this.canClone !== true) throw new Error('当前引擎没有声明音色克隆能力（缺少 EditorJS.cloneVoices 入口）')
     const results = await this.#call('editor', 'cloneVoices', [requests], 180000)
     if (!Array.isArray(results)) throw new Error('引擎 cloneVoices 返回的不是数组')
     for (const r of results) {
@@ -444,7 +449,7 @@ export class EngineRuntime {
       const onMessage = (message) => {
         if (message?.type !== 'ready') return
         cleanup()
-        resolve()
+        resolve(message)
       }
       const onExit = () => { cleanup(); reject(new Error('引擎 worker 在就绪前退出')) }
       const onError = (error) => { cleanup(); reject(new Error('引擎 worker 启动失败: ' + describe(error))) }

@@ -820,7 +820,7 @@ window.__ModuleLoader__.load({
           value: voiceQuery,
           onChange: e => setVoiceQuery(e.target.value),
         }),
-        h('div', { key: 'clone', style: css.row }, [
+        state.facts?.canClone && h('div', { key: 'clone', style: css.row }, [
           h('input', {
             key: 'clone-url',
             style: { ...css.input, flex: 1, minWidth: 0 },
