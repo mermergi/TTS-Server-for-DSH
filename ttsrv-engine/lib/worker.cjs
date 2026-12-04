@@ -88,8 +88,15 @@ const fs = {
     if (value === undefined) throw '文件不存在: ' + name
     return value
   },
-  writeText: (name, content) => { files.set(String(name), String(content)) },
-  writeFile: (name, content) => { files.set(String(name), String(content)) },
+  writeText: (name, content) => {
+    files.set(String(name), String(content))
+    // 让宿主把引擎私有文件落盘（跨重启保留，如 MiMo 的克隆音色表）
+    send('files', { files: Object.fromEntries(files) })
+  },
+  writeFile: (name, content) => {
+    files.set(String(name), String(content))
+    send('files', { files: Object.fromEntries(files) })
+  },
 }
 
 // ---------------------------------------------------------------------------

@@ -14,6 +14,7 @@
 import { Worker } from 'node:worker_threads'
 import { spawn } from 'node:child_process'
 import { join, dirname } from 'node:path'
+import { readFile, readFileSync, writeFile, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { SynthCache } from './synth-cache.js'
@@ -341,7 +342,7 @@ export class EngineRuntime {
         wsPath: this.wsPath,
         sharedBuffer,
         controlBuffer,
-        files: {},
+        files: this.#loadEngineFiles(record),
         hostAudioFormat: config.audioFormat === 'auto' ? null : config.audioFormat,
       },
     })
@@ -517,6 +518,25 @@ export class EngineRuntime {
     })
   }
 
+  /** 引擎私有文件（插件用 fs.writeText 存的数据）随 worker 消息落盘，跨重启保留。 */
+  #saveEngineFiles(files) {
+    if (!this.record || !files || typeof files !== 'object') return
+    try {
+      const path = join(this.library.storeDir, `${this.record.id}.files.json`)
+      writeFileSync(path, JSON.stringify(files))
+    } catch (error) {
+      this.log('warn', '引擎私有文件保存失败:', describe(error))
+    }
+  }
+
+  #loadEngineFiles(record) {
+    try {
+      const path = join(this.library.storeDir, `${record.id}.files.json`)
+      const parsed = JSON.parse(readFileSync(path, 'utf8'))
+      return parsed && typeof parsed === 'object' ? parsed : {}
+    } catch { return {} }
+  }
+
   #onMessage(message) {
     if (!message || typeof message.type !== 'string') return
     switch (message.type) {
@@ -537,6 +557,9 @@ export class EngineRuntime {
       case 'result':
         this.pendingCalls.get(message.id)?.resolve(message.value)
         this.pendingCalls.delete(message.id)
+        break
+      case 'files':
+        this.#saveEngineFiles(message.files)
         break
       case 'callError':
         this.pendingCalls.get(message.id)?.reject(new Error(message.message))
