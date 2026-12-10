@@ -7,7 +7,9 @@
  * the engine instead of the DeepSeek cloud synthesizer.
  */
 import { homedir } from 'node:os'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import z from '@deepseek-ai/schemastery'
 import { EngineLibrary } from './lib/library.js'
 import { EngineRuntime } from './lib/runtime.js'
@@ -46,6 +48,44 @@ function defaultStoreDir() {
   return join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'ttsrv-engine')
 }
 
+const moduleDir = fileURLToPath(new URL('.', import.meta.url))
+const bundledEnginesDir = join(moduleDir, 'engines')
+const PREFERRED_ENGINE = 'OpenAI兼容本地TTS.js'
+
+/** Seed the engine library from the engines/ directory shipped inside this
+ * bundle. Runs once per bundle version so users can remove engines without
+ * them reappearing on every restart; a version upgrade reseeds. */
+function autoImportBundledEngines(library, log) {
+  let version
+  try {
+    version = JSON.parse(readFileSync(join(moduleDir, 'package.json'), 'utf8')).version
+  } catch {
+    return
+  }
+  if (library.manifest.bundledEngineVersion === String(version)) return
+  let files
+  try {
+    files = readdirSync(bundledEnginesDir).filter(file => /\.js$/i.test(file))
+  } catch {
+    return
+  }
+  files.sort((a, b) => {
+    if (a === PREFERRED_ENGINE) return -1
+    if (b === PREFERRED_ENGINE) return 1
+    return a.localeCompare(b)
+  })
+  let added = 0
+  for (const file of files) {
+    try {
+      added += library.importFromPath(join(bundledEnginesDir, file)).length
+    } catch (error) {
+      log('warn', `内置引擎 ${file} 导入失败: ${describe(error)}`)
+    }
+  }
+  library.setBundledEngineVersion(version)
+  log('info', `内置引擎已入库：${added} 个（bundle ${version}）`)
+}
+
 function describe(error) {
   return error instanceof Error ? error.message : String(error)
 }
@@ -80,6 +120,7 @@ export function apply(ctx, config) {
   const resolvedConfig = { ...config, storeDir: config.storeDir || defaultStoreDir() }
   const debugLog = createDebugLog(resolvedConfig.storeDir)
   const library = new EngineLibrary(resolvedConfig.storeDir, log)
+  autoImportBundledEngines(library, log)
   const availability = new AvailabilitySource()
   const runtime = new EngineRuntime(library, resolvedConfig, log, availability, {
     // The runtime switched engines on its own (auto-fallback) — refresh the

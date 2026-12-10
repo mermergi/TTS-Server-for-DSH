@@ -47,6 +47,7 @@ export class EngineLibrary {
           engines: Array.isArray(parsed.engines) ? parsed.engines : [],
           activeId: typeof parsed.activeId === 'string' ? parsed.activeId : '',
           ...(parsed.settings && typeof parsed.settings === 'object' ? { settings: parsed.settings } : {}),
+          ...(parsed.bundledEngineVersion ? { bundledEngineVersion: String(parsed.bundledEngineVersion) } : {}),
         }
         // Pre-ratio settings stored speed as 0-100 (50 = normal) and gain as
         // percent; migrate both to 1.00 = original scales.
@@ -79,6 +80,14 @@ export class EngineLibrary {
       try { unlinkSync(tmp) } catch { }
       this.log?.('warn', 'manifest 写入回退: ' + describe(error))
     }
+  }
+
+  /** Remember which bundle version already seeded the built-in engine list.
+   * Auto-import runs once per version, so a user removing an engine is not
+   * undone on every restart; a bundle upgrade seeds again. */
+  setBundledEngineVersion(version) {
+    this.manifest.bundledEngineVersion = String(version)
+    this.#saveManifest()
   }
 
   /** @returns [{id, name, pluginId, file, source, importedAt, vars, active}] */

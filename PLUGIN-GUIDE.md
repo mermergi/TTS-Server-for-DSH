@@ -124,6 +124,7 @@ if (typeof fs !== 'undefined' && fs && typeof fs.writeText === 'function') {
 ## 7. 版本与提交
 
 - 每个引擎一个文件；改了行为必须 `version` +1，提交信息写清接口与行为变化。
+- 随 bundle 分发的示例引擎放在 `ttsrv-engine/engines/`，并列入 `package.json` 的 `files`。新增或更新这些文件后要 bump bundle 版本，`index.js` 才会按新版本重新入库。
 - 涉及 §3/§4 约定的改动要与宿主实现同步评审——钩子签名、去重语义、持久化行为是配套的。
 - 部署方式由具体宿主决定（App 内导入 / 宿主面板导入），本仓库只管源文件。
 
