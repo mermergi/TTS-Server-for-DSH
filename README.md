@@ -35,7 +35,7 @@
 | `engines/豆包VoiceGenie-官方链路.js` | 豆包 VoiceGenie 官方链路（收集自网络，版权归原作者） | `cookie`：登录 doubao.com 后复制的完整 Cookie |
 | `engines/CosyVoice-v3.5-Flash.js` | 阿里云百炼 CosyVoice v3.5 Flash | API-KEY（`sk-` 开头）；无系统音色，用音色页的「克隆 / 设计」入口创建，或直接填 voice_id |
 | `engines/MiMo-v2.5-TTS.js` | 小米 MiMo V2.5 TTS（预置音色 / 音色设计 / 音色克隆） | API 密钥（platform.xiaomimimo.com，TTS 系列限时免费） |
-| `engines/Seed-TTS-3.0.js` | 火山引擎豆包语音 Seed TTS 3.0（预置音色 / 声音复刻 / 音色设计） | API 密钥（火山引擎控制台 → 豆包语音）；音色设计另需填 S_ 开头的音色 ID |
+| `engines/Seed-TTS-3.0.js` | 火山引擎豆包语音 Seed TTS 3.0（预置音色 / 声音复刻 / 音色设计 / 语气标签） | API 密钥（火山引擎控制台 → 豆包语音）；音色设计另需填 S_ 开头的音色 ID |
 
 写新插件照 [PLUGIN-GUIDE.md](PLUGIN-GUIDE.md) 的规则来。
 

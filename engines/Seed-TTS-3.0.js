@@ -87,6 +87,49 @@ var PRESET_VOICES = {
     'multi_male_joker_v3_uranus_bigtts': 'Joker 3.0'
 };
 
+/* 语气标签：文档里的 82 个标签（中英文写法）与 fidelity_boost=true 时的 36 个闭集合。
+ * https://docs.volcengine.com/docs/doubao-voice/audio-emotion-tag-inline-best-practices */
+var TAGS_ALL = ['[angry]','[bored]','[chuckles]','[clears throat]','[clicks tongue]','[commanding]','[confident]','[coughs]','[cries]','[crying]','[curious]','[desperate]','[disappointed]','[disgusted]','[distressed]','[embarrassed]','[excited]','[exhales sharply]','[exhales]','[fast]','[fearful]','[frustrated]','[gasps]','[giggles]','[groans]','[grunts]','[guilty]','[happy]','[high pitch]','[hopeless]','[hurried]','[in pain]','[indifferent]','[inhales deeply]','[inhales]','[laughing hysterically]','[laughing]','[laughs]','[loud]','[low pitch]','[muttering]','[nervous]','[panicked]','[panting]','[pants]','[pleading]','[puzzled]','[quiet]','[reassuring]','[sad]','[sarcastic]','[scoffs]','[screams]','[serious]','[shouting]','[sighs]','[slow]','[smacks lips]','[sneezes]','[sniffs]','[sobs]','[soft]','[stammering]','[surprised]','[swallows]','[sympathetic]','[thoughtful]','[tired]','[trembling]','[very fast]','[very high pitch]','[very loud]','[very low pitch]','[very quiet]','[very slow]','[wails]','[weak]','[wheezing]','[whimpers]','[whispering]','[worried]','[yawns]','[严肃]','[伤心]','[低音量]','[倒吸气]','[兴奋]','[冷漠]','[厌恶]','[叹气]','[同情]','[吞咽]','[吸气]','[呜咽]','[呻吟]','[呼气]','[命令]','[咂嘴]','[咕哝]','[咯咯笑]','[咳嗽]','[哭声]','[啧舌]','[喘息]','[喘鸣]','[嚎哭]','[声音颤抖]','[大喊]','[失控狂笑]','[失望]','[好奇]','[安抚]','[尖叫]','[尴尬]','[开心]','[心理痛苦]','[快速]','[急促]','[急促呼气]','[急切无助]','[恐惧]','[恐慌]','[恳求]','[惊讶]','[愧疚]','[慢速]','[打哈欠]','[打喷嚏]','[抽泣]','[抽鼻子]','[担心]','[挫败]','[无力]','[无望]','[无聊]','[极低音量]','[极高音量]','[深吸气]','[清嗓]','[生气]','[疑惑]','[疲惫]','[疼痛中说话]','[笑声]','[紧张]','[结巴]','[耳语]','[自信]','[若有所思]','[讽刺]','[语速很快]','[语速很慢]','[轻柔发声]','[轻笑]','[轻蔑哼声]','[边哭边说]','[边喘气边说]','[边笑边说]','[闷哼]','[音高低]','[音高很低]','[音高很高]','[音高高]','[高音量]'];
+var TAGS_FAST = ['[angry]','[chuckles]','[clears throat]','[coughs]','[crying]','[desperate]','[disgusted]','[excited]','[exhales sharply]','[fearful]','[frustrated]','[gasps]','[giggles]','[groans]','[happy]','[inhales deeply]','[laughs]','[muttering]','[nervous]','[panicked]','[pants]','[sad]','[sarcastic]','[scoffs]','[shouting]','[sighs]','[sneezes]','[sniffs]','[sobs]','[stammering]','[surprised]','[tired]','[trembling]','[wheezing]','[whispering]','[yawns]','[伤心]','[倒吸气]','[兴奋]','[厌恶]','[叹气]','[咯咯笑]','[大喊]','[开心]','[惊讶]','[打哈欠]','[抽泣]','[深吸气]','[生气]','[疲惫]','[笑声]','[紧张]','[结巴]','[耳语]','[讽刺]','[轻笑]'];
+
+function tagIndex(list) {
+    var out = {};
+    for (var i = 0; i < list.length; i++) out[String(list[i]).toLowerCase()] = list[i];
+    return out;
+}
+var TAG_INDEX = tagIndex(TAGS_ALL);
+var TAG_FAST_INDEX = tagIndex(TAGS_FAST);
+
+/** 用户写的标签（带/不带方括号、英文/中文、逗号分隔）→ 官方写法，最多 3 个。 */
+function normalizeTags(raw) {
+    var text = String(raw === undefined || raw === null ? '' : raw).trim();
+    if (text.length === 0) return [];
+    var bracketed = text.match(/\[[^\]]{1,40}\]/g);
+    var tokens = bracketed ? bracketed : text.split(/[,，;；\s]+/);
+    var out = [];
+    for (var i = 0; i < tokens.length; i++) {
+        var tok = tokens[i].trim();
+        if (tok.length === 0) continue;
+        if (tok.charAt(0) !== '[') tok = '[' + tok;
+        if (tok.charAt(tok.length - 1) !== ']') tok += ']';
+        var canonical = TAG_INDEX[tok.toLowerCase()];
+        if (canonical && out.indexOf(canonical) < 0) out.push(canonical);
+        if (out.length >= 3) break;
+    }
+    return out;
+}
+
+/** 按音色取标签：音色专属优先于全局默认。 */
+function toneTagsFor(voice) {
+    var map = userVar('tone_tags_map');
+    var parts = map.split(';');
+    for (var i = 0; i < parts.length; i++) {
+        var kv = parts[i].split('=');
+        if (kv.length >= 2 && kv[0].trim() === voice) return normalizeTags(kv.slice(1).join('='));
+    }
+    return normalizeTags(userVar('tone_tags'));
+}
+
 /* 插件本地保存的自定义音色表（宿主有 fs 时落盘，跨重启保留）。 */
 var CLONE_FILE = 'seed-tts-3-clones.json';
 var DESIGN_FILE = 'seed-tts-3-designs.json';
@@ -234,14 +277,23 @@ function audioInput(url) {
 // ───────────────────────── 合成 ─────────────────────────
 
 /** 返回完整 mp3 的 base64：JSONL 里所有 audio 事件的片段按顺序拼接。 */
-function synth(text, voiceId, apikey, cloned, req) {
+function synth(text, voiceId, apikey, cloned, req, tags) {
     req = req || {};
+    tags = tags || [];
+    // 标签作用于其后的文本；自动朗读按句切片，所以每片都要带一遍。
+    var payloadText = tags.length > 0 ? tags.join(' ') + ' ' + text : text;
+    // fidelity_boost=true 只支持 36 个标签；检测到扩展标签时自动关掉它，
+    // 首包会慢一点，但标签才会真正生效。
+    var fidelity = userVar('fidelity_boost') !== 'false';
+    for (var t = 0; t < tags.length; t++) {
+        if (!TAG_FAST_INDEX[String(tags[t]).toLowerCase()]) { fidelity = false; break; }
+    }
     var settings = {
         speed: toSpeed(req.rate),
         volume: toVolume(req.volume),
         pitch: toPitch(req.pitch),
         instructions: [],
-        fidelity_boost: true
+        fidelity_boost: fidelity
     };
     var style = userVar('instructions');
     if (style.length > 0) {
@@ -254,11 +306,12 @@ function synth(text, voiceId, apikey, cloned, req) {
     if (cloned) settings.similarity_boost = true;
 
     var body = {
-        text: text,
+        text: payloadText,
         model_id: userVar('model_id') || MODEL,
         language_code: userVar('language_code') || 'auto',
         output_format: { format: AUDIO_FORMAT, sample_rate: SAMPLE_RATE, bit_rate: BIT_RATE },
-        voice_settings: settings
+        voice_settings: settings,
+        enable_inline_tag: userVar('enable_inline_tag') !== 'false'
     };
     var conn = new java.net.URL(apiRoot() + '/api/v3/text-to-speech/' + encodeURIComponent(voiceId) + '/streaming').openConnection();
     conn.setRequestMethod('POST');
@@ -297,8 +350,8 @@ var PluginJS = {
     'name': 'Seed TTS 3.0（火山引擎）',
     'id': 'mermergi.tts.seed.tts30',
     'author': 'tts-relay',
-    'description': '火山引擎豆包语音 Seed TTS 3.0：预置音色、声音复刻与音色设计；JSONL 流式响应拼成完整音频',
-    'version': 1,
+    'description': '火山引擎豆包语音 Seed TTS 3.0：预置音色、声音复刻、音色设计与语气/拟声标签（自动注入每段文本）',
+    'version': 2,
     'vars': {
         apikey: {
             label: 'API 密钥',
@@ -331,9 +384,35 @@ var PluginJS = {
         },
         instructions: {
             label: '表达指令',
-            hint: '可选。逗号或分号分隔，例如「温柔自然,语速稍慢」；文本里也可直接写 [happy] 等音频标签',
+            hint: '可选。逗号或分号分隔，例如「温柔自然,语速稍慢」（voice_settings.instructions）',
             binding: 'user_input',
             required: false
+        },
+        tone_tags: {
+            label: '默认语气标签',
+            hint: '可选。如 [happy] 或 开心，逗号分隔最多 3 个；每段文本开头自动加，标签本身不朗读',
+            binding: 'user_input',
+            required: false
+        },
+        tone_tags_map: {
+            label: '音色专属标签',
+            hint: '可选。格式 voice_id=[开心]; 其它音色ID=[耳语]；没匹配的音色用默认语气标签',
+            binding: 'user_input',
+            required: false
+        },
+        fidelity_boost: {
+            label: '保真优先',
+            hint: '可选。默认 true（首包快，只支持 36 个标签）；用扩展标签时会自动改为 false 以支持全部 82 个',
+            binding: 'user_input',
+            required: false,
+            default: 'true'
+        },
+        enable_inline_tag: {
+            label: '解析文本内标签',
+            hint: '可选。默认 true；文本里有方括号语法冲突时填 false 关掉标签解析',
+            binding: 'user_input',
+            required: false,
+            default: 'true'
         },
         voice_ids: {
             label: '手动音色 ID',
@@ -366,7 +445,8 @@ var PluginJS = {
         } else if (Object.prototype.hasOwnProperty.call(designs, voice)) {
             voiceId = String(designs[voice].id);
         }
-        var data = synth(text, voiceId, apikey, cloned, req);
+        var tags = toneTagsFor(voice);
+        var data = synth(text, voiceId, apikey, cloned, req, tags);
         var bytes = android.util.Base64.decode(data, android.util.Base64.DEFAULT);
         if (bytes === null || bytes.length < 100) throw 'Seed TTS 音频解码失败';
         callback.write(bytes);
