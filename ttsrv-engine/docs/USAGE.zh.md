@@ -9,6 +9,15 @@
 - **变量**：每个引擎有自己的变量（API key、cookie、接口地址等）。变量元数据读自插件声明的 `vars`：标「必填」（红标）的没填之前引擎不会就绪；标「可选」的留空即可；声明了默认值的会在界面显示并作为生效值。旧式插件（无声明）从代码扫描变量名。cookie 类变量支持直接粘贴整段登录后复制的内容。
 - **音色别名**：「选择音色」页每行的 ✎ 可以给音色起显示名（比如把 `bailian-74e42b76` 改成「妈妈」），别名优先于引擎自带名字，清空恢复。别名会同步到朗读设置的音色菜单。
 
+## 本地模型引擎
+
+- 仓库 `engines/` 里的 GPT-SoVITS、Fish-Speech、IndexTTS、CosyVoice、vits-simple-api、VoiceStudio、OpenAI 兼容插件对接 PC 上自托管服务：先在 PC 启动服务，再导入插件；`endpoint` 多数已填本机默认地址，服务跑在本机就不用改。
+- 这类插件只按 DSH PC 宿主口径写（直接 `http` / `fs` / `ttsrv.userVars`），不做手机端 Rhino 兼容。
+- **音色页克隆**：Fish-Speech、IndexTTS、CosyVoice、VoiceStudio 有原生克隆入口；GPT-SoVITS 只收服务端路径 / URL；vits-simple-api 与 OpenAI 兼容插件在音色列表或变量里手工列音色。
+- CosyVoice 本地服务返回裸 PCM，插件会补 WAV 头；`sample_rate` 按引擎版本填（v2 / v3 = 24000，v1 = 22050）。
+- VoiceStudio 的 `model` 填 `tts-1` 表示用应用当前引擎，也可填 `omnivoice` / `voxcpm2` / `cosyvoice` 等钉住具体引擎；回环访问不用填密钥。
+- 本地 CPU 推理长句可能触发宿主同步 HTTP 超时，建议短句或换 GPU；服务没起来会报连接失败，先确认本机端口与 `endpoint` 一致。
+
 ## 音色
 
 - 「选择音色」页可以搜索、收藏（★ 收藏的显示在主页快捷切换）、逐条试听（▶）、设为当前朗读音色。
@@ -42,3 +51,4 @@
 - **合成报错 Invalid voice / SetVoice failed**：当前选的音色不属于这个引擎。切换引擎后重新选音色；cosyvoice 没有系统音色，需要先在百炼做「声音复刻/声音设计」，或填 `voice_id` 变量。
 - **朗读有杂音**：引擎返回的不是 PCM 时会自动嗅探并用 ffmpeg 解码；如果还有杂音，检查引擎声明的采样率和实际是否一致。
 - **重复朗读没有重新合成**：同一 `引擎+音色+文本` 的结果有缓存（100 条，会话内有效），重读是即时回放，不重复计费。
+- **本地引擎连接失败 / 超时**：先确认 PC 服务已启动且端口与插件 `endpoint` 一致；长句 CPU 推理可能超时，改短句或换 GPU。

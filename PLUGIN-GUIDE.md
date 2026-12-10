@@ -102,19 +102,32 @@ if (typeof fs !== 'undefined' && fs && typeof fs.writeText === 'function') {
 
 ## 5. 双宿主兼容写法
 
+适用于云端服务插件和需要跑在 TTS Server 真机上的老插件：
+
 - HTTP：用 `java.net.URL` + 手动读写流的同步模板（参照仓库里现有引擎的 `postJsonAt`），两个宿主的 shim 都按这套行为实现。
 - Base64：`android.util.Base64.encodeToString / decode`（有 shim 的宿主同样支持）。
 - `console.log`：真机可能没有，用 `typeof console !== 'undefined'` 守卫。
 - 顶层代码只做声明和常量初始化：导入流程可能在沙箱里求值整个文件来读取 `vars` 声明，顶层调外部服务或抛错会让元数据解析退化。
 - 用 ES5 为主的写法（`var` + 函数声明），避免宿主引擎不支持的新语法。
 
-## 6. 版本与提交
+## 6. PC 宿主专用写法（本地模型）
+
+本地模型（GPT-SoVITS、Fish-Speech、IndexTTS、CosyVoice、vits-simple-api、VoiceStudio 等）只在 DSH PC 端跑，不必维护双宿主兼容层：
+
+- HTTP 直接用宿主沙箱提供的 `http.get(url, headers)` / `http.post(url, body, headers)`，返回 `{ status, text(), json(), bytes() }`；音频字节是 `Uint8Array`，`callback.write()` 直接吃，不用 `java.net` 桥和逐字节读。
+- 私有数据用 `fs.readText` / `fs.writeText` 落盘，读时 `try/catch` 兜住空文件即可，不需要 `typeof fs` 守卫。
+- 需要 multipart（CosyVoice 的 `prompt_wav`、Fish-Speech/VoiceStudio 的克隆上传）时，用 `utf8Bytes`/`b64Bytes`/`joinBytes` 拼出 `Uint8Array` 作为 `http.post` 的 body，并带 `Content-Type: multipart/form-data; boundary=...`。vm 沙箱没有 `TextEncoder`/`atob`/`Buffer`，编码函数要自己写。
+- 服务返回裸 PCM s16le（如 CosyVoice 本地 FastAPI）时，插件自己补 44 字节 WAV 头；`sample_rate` 用变量暴露，避免变调。
+- `getLocales()` 返回普通对象即可，不用 `java.util.LinkedHashMap`。
+- 顶部仍只做声明和常量初始化，变量仍走 `vars` 声明；本地服务超时受宿主同步 HTTP 桥约束，长文本 CPU 推理可能超时，建议短句或 GPU。
+
+## 7. 版本与提交
 
 - 每个引擎一个文件；改了行为必须 `version` +1，提交信息写清接口与行为变化。
 - 涉及 §3/§4 约定的改动要与宿主实现同步评审——钩子签名、去重语义、持久化行为是配套的。
 - 部署方式由具体宿主决定（App 内导入 / 宿主面板导入），本仓库只管源文件。
 
-## 7. 错误信息
+## 8. 错误信息
 
 - 面向用户的中文短句，说清缺什么、填什么（如「请先在插件配置里填 API 密钥」）。
 - 上游错误原样截断带出来（HTTP 码 + 前 300 字），方便定位。

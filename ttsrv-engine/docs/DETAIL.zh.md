@@ -6,9 +6,11 @@
 
 不从固定目录扫描。引擎只有通过导入才进入引擎库——侧栏「TTS 引擎」面板（导入路径/粘贴内容、切换、变量、试听都在这里）、或 `ttsrv_engine` 这个 Agent 工具的 `import` 动作，给文件路径或直接粘贴内容。
 
-JSON 导出包自带 `defVars` 变量声明；裸 `.js` 插件（TTS Server 的老格式）不声明变量，导入时会**扫描代码里的 `ttsrv.userVars` / `userVar(...)` 读取**自动生成变量表（都是可选变量，不阻塞就绪状态）。
+JSON 导出包自带 `defVars` 变量声明；本仓库新写的裸 `.js` 插件也在顶层用 `vars` 对象显式声明变量（导入时在沙箱里求值读取元数据，必填 / 可选 / 默认值都从声明来），旧式裸 `.js` 插件没有声明时才**扫描代码里的 `ttsrv.userVars` / `userVar(...)` 读取**自动生成变量表（都是可选变量，不阻塞就绪状态）。
 
 运行时带一个 Rhino `java.*` 兼容层：`java.net.URL`（HTTP）、`java.io.BufferedReader/InputStreamReader/OutputStreamWriter`、`java.util.LinkedHashMap` 都落到同步 HTTP 桥上，用 Java 桥发请求的老 .js 引擎在 Node worker 里照常跑（`android.util.Base64` 也补了）。`getVoices` 返回 `{id: 标签}` 普通对象的引擎也支持；`onLoadData` 是可选入口，缺了不再阻断音色列表。
+
+本地模型插件不走这层：直接用 `http.get/post`、`fs.readText/writeText`、`ttsrv.userVars`，音频字节是 `Uint8Array`；写法见仓库 `PLUGIN-GUIDE.md` 的「PC 宿主专用写法」。
 
 **朗读偏好**（manifest `settings`，面板「朗读偏好」页可调）：`speed`（0.20–2.00，1.00 = 原速，按 TTS Server 惯例 ×50 换算成 rate 发给引擎）、`gain`（0.50–3.00，1.00 = 原始，输出 PCM 波形放大，削顶保护）、`autoRead`（自动朗读开关，默认开）、`autoFallback`（合成连续失败自动切备用引擎，默认开）、`skipRegex`（自定义不读规则，每行一条正则）。旧刻度（speed 0-100 / gain 百分比）在 manifest 加载时自动迁移。**回复结束提示音**：Host 监听 `session/event` 的 `turn/end`（`origin === 'subagent'|'side'` 的会话过滤掉），`GET /turns?since=n` 供面板轮询；客户端优先播放上传的自定义音频（`POST /set-chime` 存 `storeDir/chime-custom`，`GET /chime` 取回 base64，浏览器 decodeAudioData 解码），没有就用 Web Audio 合成的双音。开关存 localStorage。
 
@@ -40,6 +42,16 @@ JSON 导出包自带 `defVars` 变量声明；裸 `.js` 插件（TTS Server 的�
 
 支持 `PluginJS.getAudioV2`（回调流式）和老版 `PluginJS.getAudio(text, locale, voice, speed, volume, pitch)`（返回字节数组或 base64）两种入口，也提供 `ttsrv.httpGetBytes`。worker 里复刻了 TTS Server 的脚本环境（`Websocket` 带自定义头、同步 `http.get/post`、内存 `fs`、`logger`、`ttsrv.userVars`），WebSocket 型引擎原样能跑。
 
+## 本地模型引擎插件
+
+仓库 `engines/` 下另有一组只在 DSH PC 宿主运行的插件：GPT-SoVITS、Fish-Speech、IndexTTS、CosyVoice、vits-simple-api、VoiceStudio、OpenAI 兼容。它们对接用户自托管服务，不访问云端，也不做手机端 Rhino 兼容。
+
+- 合成走本机 HTTP：`http.post` / `http.get` 返回 `{ status, text(), json(), bytes() }`，`callback.write(Uint8Array)` 直接收音频。
+- multipart 用 `utf8Bytes` / `b64Bytes` / `joinBytes` 自己拼；vm 沙箱没有 `TextEncoder` / `atob` / `Buffer`。
+- CosyVoice 本地 FastAPI 返回裸 PCM s16le，插件补 44 字节 WAV 头；其余服务返回 WAV / MP3 等带容器音频，宿主仍按上面的音频适配规则嗅探解码。
+- 音色克隆入口：Fish-Speech、IndexTTS、CosyVoice、VoiceStudio 有 `cloneVoices`；GPT-SoVITS 只接受服务端路径 / URL；vits-simple-api 与 OpenAI 兼容靠 `/voice/speakers` 或变量列表手工列音色。
+- 本地服务超时受宿主同步 HTTP 桥约束，长文本 CPU 推理建议短句或 GPU。
+
 ## 管理面板
 
 侧栏新增「TTS 引擎」入口：显示朗读状态（活动引擎、音色数、采样率、缺哪些变量）、已导入引擎列表（切换/删除）、每个引擎的变量编辑（cookie、apikey 等，保存即热重载）、粘贴或路径导入、以及合成试听（浏览器直接播放 WAV）。面板走 `/api/ttsrv-engine/*` 路由，需要 GUI 登录态。音色列表用引擎自带的中文名显示；带登录页的变量保留「登录页」链接。
@@ -52,5 +64,5 @@ JSON 导出包自带 `defVars` 变量声明；裸 `.js` 插件（TTS Server 的�
 
 ## 已知限制
 
-- 只能运行按 JavaScript API 面编写的引擎；依赖 Java API（`java.net.URL`、Android 控件）的脚本在 Node 里跑不了，会报清晰的错误。
+- 只能运行按 JavaScript API 面编写的引擎；依赖 Android 控件等 Java UI API 的脚本在 Node 里跑不了。`java.net.URL` / 基础 IO 有兼容 shim，云端老插件可用；本地模型插件按 PC 宿主写法直接用 `http` / `fs`，不依赖 shim。
 - `auto` 格式解码需要 Host 的 PATH 里有 ffmpeg。

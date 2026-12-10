@@ -12,6 +12,7 @@
 ## 功能（当前版本）
 
 - **引擎库**：导入 TTS Server 的 JSON 导出包或裸 `.js` 脚本（面板填路径或粘贴）；多引擎共存、点选热切换、变量管理（读取插件声明的 `vars`——必填/可选区分、默认值显示并作为生效值；旧插件的变量名从代码扫描）、外部文件变更自动重启。
+- **本地模型引擎**：直接对接 PC 上自托管的 GPT-SoVITS、Fish-Speech、IndexTTS、CosyVoice、vits-simple-api、VoiceStudio、OpenAI 兼容服务；这类插件按 DSH PC 宿主口径写，只用 `http` / `fs` / `ttsrv.userVars`，不做手机端 Rhino 兼容。
 - **音色**：列表搜索 / 收藏 / 逐条试听 / 设为朗读音色；本地缓存避免重复拉取；音色别名（同步到朗读设置菜单）。
 - **音色创建**：按插件声明的能力钩子渲染入口——`cloneVoices`（音色克隆，支持任意下载链接，宿主自动下载并做格式规范化）与 `designVoices`（声音设计）；同一段输入只注册一次；引擎私有数据跨重启持久化。
 - **朗读偏好**：语速 0.20–2.00、音量 0.50–3.00（热生效）；回复结束提示音（内置合成叮咚 / 上传自定义音频）。
@@ -30,6 +31,8 @@
 
 ## 示例引擎
 
+### 云端服务
+
 | 文件 | 服务 | 需要的变量 |
 |---|---|---|
 | `engines/豆包VoiceGenie-官方链路.js` | 豆包 VoiceGenie 官方链路（收集自网络，版权归原作者） | `cookie`：登录 doubao.com 后复制的完整 Cookie |
@@ -37,10 +40,22 @@
 | `engines/MiMo-v2.5-TTS.js` | 小米 MiMo V2.5 TTS（预置音色 / 音色设计 / 音色克隆） | API 密钥（platform.xiaomimimo.com，TTS 系列限时免费） |
 | `engines/Seed-TTS-3.0.js` | 火山引擎豆包语音 Seed TTS 3.0（预置音色 / 声音复刻 / 音色设计 / 语气标签） | API 密钥（火山引擎控制台 → 豆包语音）；音色设计另需填 S_ 开头的音色 ID |
 
-写新插件照 [PLUGIN-GUIDE.md](PLUGIN-GUIDE.md) 的规则来。
+### PC 本地服务
+
+| 文件 | 服务 | 默认地址 / 关键变量 |
+|---|---|---|
+| `engines/GPT-SoVITS.js` | GPT-SoVITS `api_v2.py`（兼容旧 `api.py`） | `http://127.0.0.1:9880`；`ref_audio_path` / `voices` 填服务端可读的参考音频路径 |
+| `engines/Fish-Speech.js` | Fish-Speech / OpenAudio 本地服务 | `http://127.0.0.1:8080`；`reference_id` 音色，音色页可克隆 |
+| `engines/IndexTTS.js` | IndexTTS-2.5（vLLM-Omni OpenAI 兼容） | `http://127.0.0.1:8092/v1`；支持语言、情感向量 / 情感文本 |
+| `engines/CosyVoice.js` | CosyVoice 本地 FastAPI | `http://127.0.0.1:50000`；multipart 上传参考音频，裸 PCM 自动封 WAV |
+| `engines/vits-simple-api.js` | VITS / GPT-SoVITS / Bert-VITS2 / W2V2-VITS / Hubert-VITS | `http://127.0.0.1:23456`；`/voice/speakers` 自动拉音色 |
+| `engines/VoiceStudio.js` | debpalash/VoiceStudio 本地后端 | `http://127.0.0.1:3900/v1`；自动拉音色，原生 `/profiles` 克隆 |
+| `engines/OpenAI兼容本地TTS.js` | 通用 OpenAI 兼容本地服务（Mizuoto、Vox、fastkokoro、tts-studio 等） | 按服务填 `/v1` 根地址；`model` / `voice_ids` / `default_voice` |
+
+写新插件照 [PLUGIN-GUIDE.md](PLUGIN-GUIDE.md) 的规则来；本地模型插件看其中的「PC 宿主专用写法」一节。
 
 ## 文档
 
 - [ttsrv-engine/docs/USAGE.zh.md](ttsrv-engine/docs/USAGE.zh.md) — 使用说明
 - [ttsrv-engine/docs/DETAIL.zh.md](ttsrv-engine/docs/DETAIL.zh.md) — 实现细节
-- [PLUGIN-GUIDE.md](PLUGIN-GUIDE.md) — 引擎插件编写规则（双宿主兼容、能力钩子、变量声明）
+- [PLUGIN-GUIDE.md](PLUGIN-GUIDE.md) — 引擎插件编写规则（变量声明、能力钩子、双宿主兼容、PC 宿主专用写法）
