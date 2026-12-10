@@ -1,11 +1,12 @@
 /*
- * GPT-SoVITS（自托管）TTS 引擎插件
+ * GPT-SoVITS（本地部署 · DSH PC 宿主）TTS 引擎插件
  *
  * 主接口：POST {endpoint}/tts        —— api_v2.py，推荐
  * 兼容旧接口：POST {endpoint}/        —— 旧 api.py
  *
  * 参考音频不上传：ref_audio_path 是 GPT-SoVITS 服务端能读到的路径或 URL。
  * 音色可以在「音色配置」变量里列，也可以用音色页的克隆入口登记服务端路径/URL。
+ * 只依赖 DSH PC 宿主提供的 http / fs / ttsrv.userVars，不做手机端 Rhino 兼容。
  */
 
 var DEFAULT_ENDPOINT = 'http://127.0.0.1:9880';
@@ -44,6 +45,11 @@ function toNum(raw, fallback) {
     return isNaN(n) ? fallback : n;
 }
 
+function toIntVar(name, fallback) {
+    var n = parseInt(userVar(name), 10);
+    return isNaN(n) ? fallback : n;
+}
+
 function toSpeed(rate) {
     var n = parseFloat(rate);
     if (isNaN(n) || n <= 0) n = 50;
@@ -69,69 +75,26 @@ function parseApiError(text, fallback) {
     return fallback + '：' + String(text).substring(0, 300);
 }
 
-function readText(ins) {
-    var r = new java.io.BufferedReader(new java.io.InputStreamReader(ins, 'UTF-8'));
-    var out = '';
-    var line;
-    while ((line = r.readLine()) !== null) out += line + '\n';
-    r.close();
-    return out;
-}
-
-/** 逐字节读；rhino 与 Node shim 的 InputStream 都只保证 read() 单参数可用。 */
-function readBytes(ins) {
-    var out = [];
-    var b;
-    while ((b = ins.read()) !== -1) {
-        out.push(b & 0xff);
-        if (out.length > 64 * 1024 * 1024) throw 'GPT-SoVITS 返回的音频过大';
+/** DSH PC 宿主的同步 HTTP 桥：http.get/http.post 返回 { status, text(), json(), bytes() }。 */
+function request(method, path, body) {
+    var url = apiRoot() + path;
+    var headers = { 'Content-Type': 'application/json' };
+    var resp = method === 'POST'
+        ? http.post(url, body === undefined ? '' : JSON.stringify(body), headers)
+        : http.get(url, headers);
+    if (!resp) throw 'GPT-SoVITS 没有响应：' + url;
+    if (resp.status < 200 || resp.status >= 300) {
+        throw parseApiError(resp.text(), 'GPT-SoVITS HTTP ' + resp.status);
     }
-    ins.close();
-    return out;
-}
-
-/** Rhino 要 Java byte[]；Node shim 的 callback.write 要 Uint8Array。 */
-function toBytes(list) {
-    if (typeof java !== 'undefined' && java && java.lang && java.lang.reflect) {
-        var arr = java.lang.reflect.Array.newInstance(java.lang.Byte.TYPE, list.length);
-        for (var i = 0; i < list.length; i++) arr[i] = (list[i] << 24) >> 24;
-        return arr;
-    }
-    return new Uint8Array(list);
+    return resp;
 }
 
 function postAudio(path, body) {
-    var conn = new java.net.URL(apiRoot() + path).openConnection();
-    conn.setRequestMethod('POST');
-    conn.setDoOutput(true);
-    conn.setConnectTimeout(15000);
-    conn.setReadTimeout(300000);
-    conn.setRequestProperty('Content-Type', 'application/json');
-
-    var w = new java.io.OutputStreamWriter(conn.getOutputStream(), 'UTF-8');
-    w.write(JSON.stringify(body));
-    w.flush();
-    w.close();
-
-    var code = conn.getResponseCode();
-    var ins = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-    if (code < 200 || code >= 300) {
-        var err = ins === null ? '' : readText(ins);
-        throw parseApiError(err, 'GPT-SoVITS HTTP ' + code);
-    }
-    if (ins === null) throw 'GPT-SoVITS 没有返回音频';
-    return toBytes(readBytes(ins));
+    return request('POST', path, body).bytes();
 }
 
 function getJson(path) {
-    var conn = new java.net.URL(apiRoot() + path).openConnection();
-    conn.setRequestMethod('GET');
-    conn.setConnectTimeout(15000);
-    conn.setReadTimeout(30000);
-    var code = conn.getResponseCode();
-    var ins = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-    var text = ins === null ? '' : readText(ins);
-    if (code < 200 || code >= 300) throw parseApiError(text, 'GPT-SoVITS HTTP ' + code);
+    var text = request('GET', path, undefined).text();
     try {
         return JSON.parse(text);
     } catch (e) {
@@ -139,19 +102,15 @@ function getJson(path) {
     }
 }
 
-function enc(value) {
-    return java.net.URLEncoder.encode(String(value), 'UTF-8');
-}
-
 /** 权重热切换只在 v2 接口上做；同一路径不重复切。 */
 function switchWeights(gpt, sovits) {
     if (!isV2()) return;
     if (gpt.length > 0 && gpt !== LAST_GPT) {
-        getJson('/set_gpt_weights?weights_path=' + enc(gpt));
+        getJson('/set_gpt_weights?weights_path=' + encodeURIComponent(gpt));
         LAST_GPT = gpt;
     }
     if (sovits.length > 0 && sovits !== LAST_SOVITS) {
-        getJson('/set_sovits_weights?weights_path=' + enc(sovits));
+        getJson('/set_sovits_weights?weights_path=' + encodeURIComponent(sovits));
         LAST_SOVITS = sovits;
     }
 }
@@ -161,21 +120,17 @@ function switchWeights(gpt, sovits) {
 function loadTable(file, cache) {
     if (cache !== null) return cache;
     var out = {};
-    if (typeof fs !== 'undefined' && fs && typeof fs.readText === 'function') {
-        try {
-            var parsed = JSON.parse(fs.readText(file));
-            if (parsed && typeof parsed === 'object') {
-                for (var k in parsed) if (hasOwn(parsed, k)) out[k] = parsed[k];
-            }
-        } catch (e) { }
-    }
+    try {
+        var parsed = JSON.parse(fs.readText(file));
+        if (parsed && typeof parsed === 'object') {
+            for (var k in parsed) if (hasOwn(parsed, k)) out[k] = parsed[k];
+        }
+    } catch (e) { }
     return out;
 }
 
 function saveTable(file, table) {
-    if (typeof fs !== 'undefined' && fs && typeof fs.writeText === 'function') {
-        try { fs.writeText(file, JSON.stringify(table)); } catch (e) { }
-    }
+    try { fs.writeText(file, JSON.stringify(table)); } catch (e) { }
 }
 
 function pick(obj, keys) {
@@ -318,17 +273,12 @@ function synth(text, voice, req) {
     return postAudio('/', body);
 }
 
-function toIntVar(name, fallback) {
-    var n = parseInt(userVar(name), 10);
-    return isNaN(n) ? fallback : n;
-}
-
 var PluginJS = {
     'name': 'GPT-SoVITS（本地部署）',
     'id': 'mermergi.tts.gptsovits.local',
     'author': 'tts-relay',
-    'description': '自托管 GPT-SoVITS：api_v2.py /tts（兼容旧 api.py），服务端参考音频路径、模型热切换、语速映射',
-    'version': 1,
+    'description': 'DSH PC 宿主的本地 GPT-SoVITS：api_v2.py /tts（兼容旧 api.py），服务端参考音频路径、模型热切换、语速映射',
+    'version': 2,
     'vars': {
         endpoint: {
             label: '服务地址',
@@ -442,10 +392,7 @@ var EditorJS = {
     },
 
     'getLocales': function () {
-        var out = new java.util.LinkedHashMap();
-        out.put('zh-CN', '中文');
-        out.put('en-US', 'English');
-        return out;
+        return { 'zh-CN': '中文', 'en-US': 'English' };
     },
 
     'getVoices': function (locale) {
