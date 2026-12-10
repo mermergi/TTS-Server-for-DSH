@@ -526,6 +526,8 @@ window.__ModuleLoader__.load({
       const [prefsDraft, setPrefsDraft] = React.useState({})
       const [rulesDraft, setRulesDraft] = React.useState(null)
       const [rulesOpen, setRulesOpen] = React.useState(false)
+      const [localOpen, setLocalOpen] = React.useState(false)
+      const [networkOpen, setNetworkOpen] = React.useState(false)
       const [batchOpen, setBatchOpen] = React.useState(false)
       const [batchText, setBatchText] = React.useState('')
       const [creatorDrafts, setCreatorDrafts] = React.useState({})
@@ -930,23 +932,24 @@ window.__ModuleLoader__.load({
           : h('div', { style: css.muted }, `来源: ${engine.source}`),
       ])
 
-      const engineGroup = (key, title, hint, list) => h('div', { key, style: css.section }, [
-        h('div', { style: css.row }, [
+      const engineGroup = (key, title, hint, list, open, setOpen) => h('div', { key, style: css.section }, [
+        h('div', { style: { ...css.row, cursor: 'pointer', marginBottom: open ? 8 : 0 }, onClick: () => setOpen(o => !o) }, [
           h('strong', null, title),
           h('span', { style: css.pill }, `${list.length} 个`),
+          h('span', { style: css.arrow, marginLeft: 'auto' }, open ? '▾' : '▸'),
         ]),
-        hint ? h('div', { style: { ...css.muted, margin: '2px 0 8px' } }, hint) : null,
-        list.length === 0
+        !open && hint ? h('div', { style: css.muted }, hint) : null,
+        open && (list.length === 0
           ? h('div', { style: css.muted }, '暂无')
-          : list.map(engineRow),
+          : h('div', null, list.map(engineRow))),
       ])
 
       const localEngines = state.engines.filter(engine => engine.kind === 'local')
       const networkEngines = state.engines.filter(engine => engine.kind !== 'local')
       const engines = [
         state.engines.length === 0 && h('div', { key: 'empty', style: css.muted }, '还没有引擎，去「导入引擎」加一个 TTS Server 插件文件。'),
-        state.engines.length > 0 && engineGroup('local-group', '本地引擎', '本机自托管服务（127.0.0.1）', localEngines),
-        state.engines.length > 0 && engineGroup('network-group', '网络引擎', '云端 API，需要填 key / cookie', networkEngines),
+        state.engines.length > 0 && engineGroup('local-group', '本地引擎', '本机自托管服务（127.0.0.1），点开查看', localEngines, localOpen, setLocalOpen),
+        state.engines.length > 0 && engineGroup('network-group', '网络引擎', '云端 API，需要填 key / cookie，点开查看', networkEngines, networkOpen, setNetworkOpen),
       ]
 
       // ---- Engine detail: variables and actions for one engine ----
