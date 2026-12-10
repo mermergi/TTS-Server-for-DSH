@@ -26,6 +26,16 @@ function slug(text) {
   return cleaned || 'engine'
 }
 
+/** Decide whether a plugin targets a local service (loopback) or a network
+ * (cloud) API from its endpoint defaults. Returns 'local' | 'network'. */
+function classifyKind(code) {
+  const text = String(code || '')
+  const loopback = /https?:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])/i.test(text)
+  const remote = /https?:\/\/(?!(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]))[a-z0-9.-]+\.[a-z]{2,}/i.test(text)
+  if (loopback && !remote) return 'local'
+  return 'network'
+}
+
 export class EngineLibrary {
   /**
    * @param storeDir - directory holding imported engine files and `manifest.json`.
@@ -157,12 +167,14 @@ export class EngineLibrary {
     const id = `${base}-${hash}`
     const file = join(this.storeDir, `${id}.js`)
     writeFileSync(file, entry.code)
+    const kind = entry.kind === 'local' || entry.kind === 'network' ? entry.kind : classifyKind(entry.code)
     const record = {
       id,
       file,
       name: entry.name || entry.pluginId || id,
       pluginId: entry.pluginId || '',
       author: entry.author || '',
+      kind,
       source,
       importedAt: new Date().toISOString(),
       // Imported userVars become per-engine variable defaults; overrides set

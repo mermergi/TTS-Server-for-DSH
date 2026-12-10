@@ -913,24 +913,40 @@ window.__ModuleLoader__.load({
         ]),
       ])
 
-      // ---- Engine library: list only, tap a row for detail ----
+      // ---- Engine library: grouped into local vs network, tap a row for detail ----
+      const engineRow = engine => h('div', {
+        key: engine.id,
+        style: { ...css.engine, ...(engine.active ? css.engineActive : {}) },
+        onClick: () => openEngine(engine.id),
+      }, [
+        h('div', { style: css.row }, [
+          h('strong', null, engine.name),
+          engine.active ? h('span', { style: { ...css.pill, ...css.ok } }, '活动') : null,
+          engine.pluginId ? h('span', { style: css.muted }, engine.pluginId) : null,
+          h('span', { style: css.arrow }, '›'),
+        ]),
+        engine.missingVars.length > 0
+          ? h('div', { style: css.bad }, `缺变量: ${engine.missingVars.join(', ')}`)
+          : h('div', { style: css.muted }, `来源: ${engine.source}`),
+      ])
+
+      const engineGroup = (key, title, hint, list) => h('div', { key, style: css.section }, [
+        h('div', { style: css.row }, [
+          h('strong', null, title),
+          h('span', { style: css.pill }, `${list.length} 个`),
+        ]),
+        hint ? h('div', { style: { ...css.muted, margin: '2px 0 8px' } }, hint) : null,
+        list.length === 0
+          ? h('div', { style: css.muted }, '暂无')
+          : list.map(engineRow),
+      ])
+
+      const localEngines = state.engines.filter(engine => engine.kind === 'local')
+      const networkEngines = state.engines.filter(engine => engine.kind !== 'local')
       const engines = [
         state.engines.length === 0 && h('div', { key: 'empty', style: css.muted }, '还没有引擎，去「导入引擎」加一个 TTS Server 插件文件。'),
-        ...state.engines.map(engine => h('div', {
-          key: engine.id,
-          style: { ...css.engine, ...(engine.active ? css.engineActive : {}) },
-          onClick: () => openEngine(engine.id),
-        }, [
-          h('div', { style: css.row }, [
-            h('strong', null, engine.name),
-            engine.active ? h('span', { style: { ...css.pill, ...css.ok } }, '活动') : null,
-            engine.pluginId ? h('span', { style: css.muted }, engine.pluginId) : null,
-            h('span', { style: css.arrow }, '›'),
-          ]),
-          engine.missingVars.length > 0
-            ? h('div', { style: css.bad }, `缺变量: ${engine.missingVars.join(', ')}`)
-            : h('div', { style: css.muted }, `来源: ${engine.source}`),
-        ])),
+        state.engines.length > 0 && engineGroup('local-group', '本地引擎', '本机自托管服务（127.0.0.1）', localEngines),
+        state.engines.length > 0 && engineGroup('network-group', '网络引擎', '云端 API，需要填 key / cookie', networkEngines),
       ]
 
       // ---- Engine detail: variables and actions for one engine ----

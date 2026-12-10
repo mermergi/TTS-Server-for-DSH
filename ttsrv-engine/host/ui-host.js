@@ -75,6 +75,7 @@ export function registerTtsrvUi(ctx, deps) {
     id: record.id,
     name: record.name,
     pluginId: record.pluginId,
+    kind: record.kind === 'local' || record.kind === 'network' ? record.kind : 'network',
     source: record.source,
     active: record.id === library.manifest.activeId,
     missingVars: library.missingVars(record.id),
