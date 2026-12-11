@@ -1,7 +1,7 @@
 {
   "name": "@local/ttsrv-engine",
   "description": "Import TTS Server network engine plugins and use them as the read-aloud synthesizer instead of DeepSeek cloud TTS",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "type": "module",
   "main": "index.js",
@@ -14,7 +14,7 @@
     "./package.json": "./package.json"
   },
   "engines": {
-    "dsh": "^0.2.3-alpha.3"
+    "dsh": "^0.2.3-alpha.3 || ^0.3.0-alpha.1"
   },
   "dsh": {
     "bundle": {
