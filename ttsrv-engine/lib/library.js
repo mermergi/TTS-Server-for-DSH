@@ -185,7 +185,15 @@ export class EngineLibrary {
     }
     const existing = this.manifest.engines.find(engine => engine.id === id)
     if (existing) {
+      // Re-import of the same engine: keep the user's saved variable values
+      // and per-engine customizations instead of resetting them.
+      const keptVars = existing.vars ?? {}
+      const keptAliases = existing.voiceAliases
+      const keptCache = existing.voiceCache
       Object.assign(existing, record)
+      existing.vars = { ...record.vars, ...keptVars }
+      if (keptAliases) existing.voiceAliases = keptAliases
+      if (keptCache) existing.voiceCache = keptCache
       this.log('info', `引擎已存在，覆盖导入: ${record.name} (${id})`)
     } else {
       this.manifest.engines.push(record)
